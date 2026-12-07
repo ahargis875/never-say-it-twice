@@ -131,3 +131,7 @@ The cue detector and the duplicate/contradiction check are word patterns, not a 
 What this means in use: the cue detector only decides when to nudge Claude. A missed cue does not stop Claude from recording a rule on its own, and a wrong flag costs one `nsit skip`. The weak spots are rules stated as plain facts ("all dates are stored as UTC", "we're a pnpm shop") and languages without built-in markers (Turkish, Korean). One contradiction in 40 was merged as a duplicate ("mock the database" vs "hit a real database, never mocks"); the older rule is kept in `archive.md` and can be restored.
 
 Design and build plan: [docs/DESIGN.md](docs/DESIGN.md). Hook behaviour verified against Claude Code 2.1: [docs/SPIKE.md](docs/SPIKE.md).
+
+## License
+
+[MIT](LICENSE)

@@ -2,5 +2,6 @@
   "name": "nsit",
   "version": "0.1.0",
   "description": "Never say it twice: captures project rules as they are said, delivers them only where they apply, retires them when they end, and blocks rules that keep being broken.",
-  "author": { "name": "Normurod" }
+  "author": { "name": "Normurod" },
+  "license": "MIT"
 }
