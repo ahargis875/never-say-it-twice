@@ -1,7 +1,7 @@
 {
   "name": "nsit-marketplace",
   "owner": {
-    "name": "CHANGE-ME"
+    "name": "Normurod"
   },
   "metadata": {
     "description": "Never say it twice: a Claude Code plugin that remembers project rules with why, who, when, scope and end conditions."
