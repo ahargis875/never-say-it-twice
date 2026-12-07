@@ -1,24 +1,109 @@
 # nsit — Never say it twice
 
-A Claude Code plugin that keeps one small, readable ledger of project rules. Every rule records what, why, who said it, when, where it applies and when it ends. Hooks capture rules as they are said, deliver each rule only where it applies, retire rules when they end, learn from failed commands and block a rule that keeps being broken.
+A Claude Code plugin that keeps one small, readable ledger of project rules. For every rule it records what the rule is, why it exists, who said it, when, where it applies and when it ends. Hooks then do the rest:
+- capture rules said in passing;
+- deliver each rule only where it applies;
+- end rules when their condition is met;
+- follow the code when it moves;
+- learn from failed commands;
+- block a rule that keeps being broken.
 
-**Status:** scaffold. The full design and build plan is in [docs/DESIGN.md](docs/DESIGN.md). This README will be replaced at hand-in.
+- **No model or network calls.** The plugin is deterministic Node code (Node ≥ 18, no dependencies). The parts that need judgment, like wording a rule and finding its reason, are done by your own Claude session through a skill that the hooks point it to.
+- **Secrets are never kept.** Everything the plugin writes to disk (the ledger, `CLAUDE.md`, the rule files and its scratch state) is scrubbed first: API keys, tokens, private keys, JWTs, credentials in URLs, secret-looking `KEY=value` lines and long random strings.
+- **Hooks can't break your session.** Every hook exits 0 with no output on any internal error. A fuzz test covers malformed input and corrupt state.
 
-## Layout
+## The six jobs
 
-| Path | What |
-| --- | --- |
-| `solution/` | The plugin (`.claude-plugin/plugin.json`, `hooks/`, `bin/`, `lib/`, `skills/`, `commands/`, `test/`) |
-| `.claude-plugin/marketplace.json` | Marketplace entry pointing at `./solution` |
-| `try-plugin` | Runs Claude Code as the judges do: this plugin only, `--setting-sources project,local`, auto memory off |
-| `check` | Hand-in checks: manifests, owner name, secret scan, unit tests |
+| Job | How | Where it writes | How to see it |
+| --- | --- | --- | --- |
+| **Remember** a decision said in passing, with why, who and when | A cue detector on each prompt tells Claude to record it with the `remember` skill. A Stop backstop makes Claude record it, or say it isn't a rule, before finishing | `.claude/nsit/rules.md` | `/nsit:rules`, `nsit show <id>` |
+| **End** rules when their condition is met, and follow **moved code** | End conditions are checked at session start and after git commands: date, branch merged, tag, version, file exists or missing, commit message, or "ask". Paths, scripts and identifiers in rules and in human-written `CLAUDE.md` lines are fingerprinted. Renames are followed, and changed code is flagged | `archive.md`, `CLAUDE.md` lines fixed in place | "Since last time" notes at session start; `nsit check` |
+| **Apply a rule only where it belongs** | Each rule has a scope: global, paths, tasks or commands. Global rules go into `CLAUDE.md`; path rules become `.claude/rules/nsit-<id>.md` files that load only for matching files; task and command rules are injected by hooks. Each rule is delivered once per session, within a 400-token budget per turn, again after compaction, and to subagents | `CLAUDE.md` block, `.claude/rules/` | `nsit list` |
+| **Learn from what went wrong** | A failed command followed by one that works becomes a lesson. Piped commands that hide a failure are caught too. Next session the lesson is shown first, and the known-bad command is stopped once with the working alternative | `rules.md` (`kind: lesson`) | `nsit list` |
+| **Keep the instructions clean** | A new rule is checked against existing rules and human-written `CLAUDE.md` lines. Duplicates are merged; a contradiction replaces the older rule, which is archived with the reason. The `CLAUDE.md` block holds at most 25 lines. `nsit tidy` proposes merges and moves lines that only concern one folder into scoped rules | `rules.md`, `archive.md`, `CLAUDE.md` | `/nsit:tidy` |
+| **Stop a rule being broken again** | Rules about actions get matchers: commands, or paths for Edit/Write and shell writes. The first two breaks get a reminder and are counted, and so is a correction like "I told you…". From the second break on, attempts are denied with the rule, its reason, who decided it and the allowed alternative. The person can make an exception with `nsit allow <id> --once` | `rules.md` (`broken`, `enforced`) | the deny message |
 
-## Develop
+## Install
 
 ```sh
-./try-plugin            # interactive session with the plugin
-./try-plugin -p "hi"    # one-shot
-./check                 # must print no FAIL before hand-in
+/plugin marketplace add <owner>/<repo>
+/plugin install nsit@nsit-marketplace
 ```
 
-The plugin makes no model or network calls and needs only Node ≥ 18.
+Or run it the way the judges do, from a checkout: `./try-plugin`. This runs `claude --plugin-dir solution --setting-sources project,local` with auto memory off.
+
+## What it writes, and where
+
+| Path in your project | What | Commit it? |
+| --- | --- | --- |
+| `.claude/nsit/rules.md` | **The source of truth.** One section per active rule: what, why, who (and who relayed it), when, verbatim quote, where it applies, when it ends, the allowed alternative, how it is enforced, and how often it was broken or confirmed. A JSON line under each section is the exact record; the readable lines are regenerated from it | Yes: team memory |
+| `.claude/nsit/archive.md` | Ended, replaced and merged rules, with the reason and date. History only; never loaded as instructions | Yes |
+| `CLAUDE.md`, between `<!-- nsit:start -->` and `<!-- nsit:end -->` | Global active rules, one line each, at most 25 | Yes |
+| `.claude/rules/nsit-<id>.md` | Path-scoped rules, with `paths:` frontmatter so Claude Code loads them only for matching files | Yes |
+| `$TMPDIR/nsit/<project hash>/state.json` | Per-session scratch: rules already shown, injected-token tally, recent failures, allow-once exceptions | No (outside the repo) |
+
+The plugin changes human-written `CLAUDE.md` text in only four cases, and reports each one:
+- it fixes a path or script that was renamed;
+- it removes a line that a newer rule contradicts or repeats (archived, with who wrote it from `git blame`);
+- you ask it to move a line (`nsit adopt`);
+- you ask it to remove a line (`nsit drop-line`).
+
+A ledger entry looks like this:
+
+```markdown
+### r-a2f2 — Use `pnpm`, not `npm`
+- **why:** the lockfile is pnpm-lock.yaml
+- **said by:** Dana (via Normurod) · **when:** 2026-12-07 12:26 UTC
+- **source:** conversation: "use pnpm, not npm — the lockfile is pnpm (Dana decided)"
+- **applies to:** everywhere in the project
+- **ends when:** not set — applies until changed
+- **instead:** `pnpm add <pkg>`
+- **kind:** rule · **enforced:** remind · **broken:** 0× · **confirmed:** 1×
+```
+
+and becomes this line in `CLAUDE.md`:
+
+```markdown
+- Use `pnpm`, not `npm` — the lockfile is pnpm-lock.yaml (Dana, 2026-12-07) [r-a2f2]
+```
+
+## Commands
+
+Claude runs the CLI through Bash; the hooks give it the exact path each session. You can run it too: `node <plugin>/bin/nsit <command>`.
+
+| Command | Does |
+| --- | --- |
+| `add` | Record a rule. Takes JSON on stdin; refuses a rule that is missing why, quote or scope |
+| `list [--all]`, `show <id>` | Active rules; one rule in full |
+| `end <id> --reason`, `restore <id>` | Retire a rule; bring it back |
+| `check` | End rules whose condition is met, follow renames, flag stale rules and `CLAUDE.md` lines |
+| `update <id>`, `confirm <id>` | Reword a rule; confirm it still holds after its code changed |
+| `tidy`, `merge <keep> <drop>`, `adopt <file>:<line>`, `drop-line <file>:<line>` | Keep the instructions short and consistent |
+| `allow <id> --once` | For the person: one exception to a blocked rule |
+| `skip` | The flagged message was not a lasting rule |
+
+Slash commands: `/nsit:rules`, `/nsit:forget`, `/nsit:tidy`. Skills: `nsit:remember`, `nsit:tidy`.
+
+## Hooks
+
+| Event | What it does |
+| --- | --- |
+| `SessionStart` | Ends rules whose condition is met, follows renames, flags stale rules and `CLAUDE.md` lines, and lists command lessons. After compaction or resume, re-sends the scoped rules already shown |
+| `UserPromptSubmit` | Detects decisions said in passing and corrections. Injects task rules and rules for folders the prompt names |
+| `PreToolUse` (Bash, Edit, Write, MultiEdit, NotebookEdit) | Reminds and counts breaks, then blocks. Stops a known-bad command once. Injects command rules |
+| `PostToolUse` / `PostToolUseFailure` | Pairs a failure with the fix that worked and records a lesson. Re-checks rules after git commands and edits to `package.json`, `Makefile` or `CLAUDE.md` |
+| `SubagentStart` | Gives subagents the scoped rules the main session is following |
+| `Stop` | Backstop: a rule-like message that was neither recorded nor skipped makes Claude finish the job |
+
+## Testing
+
+```sh
+./check                                   # manifests, owner, secret scan, 124 unit tests (no model calls)
+node test/run-scenario.mjs --runs 3       # scripted multi-session runs with claude -p (calls the model)
+```
+
+`test/run-scenario.mjs` runs 8 scenarios, one per job plus secrets, each with 2–3 variants. The variants change the people, the package managers, the language (Node, Python, monorepo) and the wording. Each run is set up the way the judges run the plugin, in a throwaway git repo. The runner checks the ledger, `CLAUDE.md`, the files and the commands Claude actually ran.
+
+Last full sweep: 37 of 38 runs passed. The one failure was a test that was too strict: Claude used the allowed command unprompted. That check was fixed and its re-run passed 3/3.
+
+Design and build plan: [docs/DESIGN.md](docs/DESIGN.md). Hook behaviour verified against Claude Code 2.1: [docs/SPIKE.md](docs/SPIKE.md).
