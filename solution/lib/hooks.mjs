@@ -9,6 +9,20 @@ import { matchesTask, matchesMentionedPath, ruleMatchesCommand } from './scope.m
 import { fit, TURN_BUDGET_TOKENS } from './deliver.mjs';
 import { scrub } from './scrub.mjs';
 import { estimateTokens } from './state.mjs';
+import { runMaintenance, reportLines } from './maintain.mjs';
+
+// Commands after which rules may have ended or their code moved.
+const STATE_CHANGING = /(^|[;&|]\s*|\s)(git\s+(merge|pull|checkout|switch|rebase|tag|commit|reset|mv|rm|cherry-pick|revert|am|stash)|mv|rm|rmdir)\b/;
+const WATCHED_FILES = /(^|\/)(package\.json|Makefile|makefile|pyproject\.toml|Cargo\.toml|VERSION|CLAUDE\.md)$/;
+
+function maintenanceText(root, sess, CLI) {
+  const rep = runMaintenance(root);
+  sess.flagged = sess.flagged || [];
+  const seen = new Set(sess.flagged);
+  const lines = reportLines(rep, seen, CLI);
+  sess.flagged = [...seen].slice(-200);
+  return lines;
+}
 
 const PENDING_TTL_MS = 30 * 60 * 1000;
 
@@ -39,16 +53,19 @@ export async function sessionStart(input, root) {
   const source = input.source || 'startup';
   const sess = sessionOf(state, input.session_id);
   state.pending = null;
+  const maint = maintenanceText(root, sess, CLI);
+  const rulesNow = maint.length ? activeRules(load(root)) : rules;
   const lines = [
-    rules.length
-      ? `nsit: this project keeps ${rules.length} recorded rule(s) in .claude/nsit/rules.md (${global} global, already in CLAUDE.md; ${rules.length - global} scoped, shown only where they apply).`
+    rulesNow.length
+      ? `nsit: this project keeps ${rulesNow.length} recorded rule(s) in .claude/nsit/rules.md (${rulesNow.filter((r) => r.scope?.global).length} global, already in CLAUDE.md; ${rulesNow.filter((r) => !r.scope?.global).length} scoped, shown only where they apply).`
       : 'nsit: no project rules recorded yet (.claude/nsit/rules.md).',
     `When the person states a lasting decision, constraint or preference, record it before continuing: invoke the nsit:remember skill, then run \`${CLI} add\` with a JSON object on stdin. List: \`${CLI} list\`; details: \`${CLI} show <id>\`.`,
   ];
+  if (maint.length) lines.push('Since last time:', ...maint.map((l) => `- ${l}`));
   // After compaction or resume, scoped rules shown earlier may have been
   // summarised away: send them again.
   if ((source === 'compact' || source === 'resume') && sess.shown.length) {
-    const again = scoped(rules).filter((r) => sess.shown.includes(r.id));
+    const again = scoped(rulesNow).filter((r) => sess.shown.includes(r.id));
     const { text } = fit('Scoped project rules already given in this session (still apply):', again);
     if (text) lines.push(text);
   } else if (source === 'startup' || source === 'clear') {
@@ -96,6 +113,23 @@ export async function preToolUse(input, root) {
   return text ? ctx('PreToolUse', text) : null;
 }
 
+export async function postToolUse(input, root) {
+  const tool = input.tool_name;
+  const cmd = input.tool_input?.command || '';
+  const file = input.tool_input?.file_path || '';
+  const relevant = (tool === 'Bash' && STATE_CHANGING.test(cmd)) || (/^(Edit|Write|MultiEdit)$/.test(tool) && WATCHED_FILES.test(file));
+  if (!relevant) return null;
+  const CLI = await cli();
+  const state = readState(root);
+  const sess = sessionOf(state, input.session_id);
+  const lines = maintenanceText(root, sess, CLI);
+  if (!lines.length) { writeState(root, state); return null; }
+  const text = ['nsit:', ...lines.map((l) => `- ${l}`)].join('\n');
+  recordInjection(sess, 'PostToolUse', text);
+  writeState(root, state);
+  return ctx('PostToolUse', text);
+}
+
 export async function subagentStart(input, root) {
   // Subagents load CLAUDE.md themselves; give them the scoped rules this
   // session has been following.
@@ -129,6 +163,7 @@ const HANDLERS = {
   SessionStart: sessionStart,
   UserPromptSubmit: userPromptSubmit,
   PreToolUse: preToolUse,
+  PostToolUse: postToolUse,
   SubagentStart: subagentStart,
   Stop: stop,
 };

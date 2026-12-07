@@ -9,7 +9,7 @@ export function tempRepo({ user = 'Normurod' } = {}) {
   execFileSync('git', ['config', 'user.name', user], { cwd: dir });
   execFileSync('git', ['config', 'user.email', 'n@example.invalid'], { cwd: dir });
   process.env.CLAUDE_PROJECT_DIR = dir;
-  process.env.NSIT_STATE_DIR = path.join(dir, '.nsit-state-for-tests');
+  process.env.NSIT_STATE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'nsit-test-state-'));
   return dir;
 }
 
@@ -31,4 +31,19 @@ export function walk(dir) {
     if (e.isDirectory()) out.push(...walk(p)); else out.push(p);
   }
   return out;
+}
+
+export function sh(dir, ...args) {
+  return execFileSync('git', args, { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] }).toString();
+}
+
+export function write(dir, rel, content) {
+  const p = path.join(dir, rel);
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  fs.writeFileSync(p, content);
+}
+
+export function commitAll(dir, msg) {
+  sh(dir, 'add', '-A');
+  sh(dir, 'commit', '-q', '--allow-empty', '-m', msg);
 }

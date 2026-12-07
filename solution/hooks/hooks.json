@@ -7,7 +7,7 @@
           {
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/nsit\" hook SessionStart",
-            "timeout": 10
+            "timeout": 15
           }
         ]
       }
@@ -53,6 +53,18 @@
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/nsit\" hook Stop",
             "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash|Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/nsit\" hook PostToolUse",
+            "timeout": 15
           }
         ]
       }

@@ -10,6 +10,9 @@ import { load, save, buildRule, endRule, activeRules, findRule, describeScope, d
 import { writeViews } from './render.mjs';
 import { updateState } from './state.mjs';
 import { runHook } from './hooks.mjs';
+import { baselineUntil } from './expiry.mjs';
+import { ruleAnchors, withFingerprints } from './stale.mjs';
+import { runMaintenance, reportLines } from './maintain.mjs';
 
 export const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'nsit');
 export const CLI = `node "${BIN}"`;
@@ -83,6 +86,8 @@ function cmdAdd(root, args, io) {
     io.out(`Already recorded as ${dup.id} (confirmed ${dup.confirmed}×): ${dup.text}`);
     return 0;
   }
+  rule.until = baselineUntil(root, rule.until);
+  rule.anchors = withFingerprints(root, ruleAnchors(rule));
   ledger.rules.push(rule);
   save(root, ledger);
   const views = writeViews(root, ledger);
@@ -133,6 +138,55 @@ function cmdSkip(root, args, io) {
   return 0;
 }
 
+function cmdCheck(root, args, io) {
+  const rep = runMaintenance(root, { now: io.now() });
+  const lines = reportLines(rep, new Set(), 'nsit');
+  io.out(lines.length ? lines.join('\n') : 'All rules and CLAUDE.md references check out.');
+  return 0;
+}
+
+function cmdUpdate(root, args, io) {
+  const id = args._[1];
+  const ledger = load(root);
+  const r = id && findRule(ledger, id);
+  if (!r || r.status !== 'active') { io.err(`nsit update: no active rule ${id || '(missing id)'}`); return 1; }
+  const notes = [];
+  if (typeof args.replace === 'string' && args.replace.includes('=')) {
+    const [from, to] = args.replace.split(/=(.*)/s);
+    const swap = (s) => (typeof s === 'string' ? s.split(from).join(to) : s);
+    r.text = swap(r.text); r.instead = swap(r.instead);
+    if (r.scope?.paths) r.scope.paths = r.scope.paths.map(swap);
+    if (r.scope?.commands) r.scope.commands = r.scope.commands.map(swap);
+    if (r.enforce?.paths) r.enforce.paths = r.enforce.paths.map(swap);
+    if (r.enforce?.commands) r.enforce.commands = r.enforce.commands.map(swap);
+    notes.push(`replaced "${from}" with "${to}"`);
+  }
+  for (const f of ['text', 'why', 'instead']) if (typeof args[f] === 'string') { r[f] = args[f]; notes.push(`${f} set`); }
+  if (!notes.length) { io.err('nsit update: give --replace old=new, --text, --why or --instead'); return 1; }
+  r.anchors = withFingerprints(root, ruleAnchors(r));
+  delete r.stale;
+  const at = io.now().toISOString().replace(/\.\d{3}Z$/, 'Z');
+  r.history = [...(r.history || []), { at, event: 'updated', note: notes.join('; ') }];
+  save(root, ledger);
+  writeViews(root, ledger);
+  io.out(`Updated ${r.id}: ${r.text}`);
+  return 0;
+}
+
+function cmdConfirm(root, args, io) {
+  const id = args._[1];
+  const ledger = load(root);
+  const r = id && findRule(ledger, id);
+  if (!r || r.status !== 'active') { io.err(`nsit confirm: no active rule ${id || '(missing id)'}`); return 1; }
+  r.anchors = withFingerprints(root, ruleAnchors(r));
+  delete r.stale;
+  const at = io.now().toISOString().replace(/\.\d{3}Z$/, 'Z');
+  r.history = [...(r.history || []), { at, event: 'confirmed', note: 'still applies after the code changed' }];
+  save(root, ledger);
+  io.out(`Confirmed ${r.id} still applies: ${r.text}`);
+  return 0;
+}
+
 function cmdRender(root, args, io) {
   const ledger = load(root);
   save(root, ledger);
@@ -152,6 +206,9 @@ const HELP = `nsit — never say it twice
   nsit end <id> --reason "..."   retire a rule
   nsit skip           the last flagged message was not a lasting rule
   nsit render         regenerate CLAUDE.md block and .claude/rules files
+  nsit check          end rules whose condition is met, follow renames, flag stale rules and CLAUDE.md lines
+  nsit update <id> --replace old=new | --text "..." | --why "..." | --instead "..."
+  nsit confirm <id>   the rule still applies after its code changed
 `;
 
 export async function main(argv, io = defaultIo()) {
@@ -166,6 +223,9 @@ export async function main(argv, io = defaultIo()) {
     case 'end': return cmdEnd(root, args, io);
     case 'skip': return cmdSkip(root, args, io);
     case 'render': return cmdRender(root, args, io);
+    case 'check': return cmdCheck(root, args, io);
+    case 'update': return cmdUpdate(root, args, io);
+    case 'confirm': return cmdConfirm(root, args, io);
     case undefined: case 'help': case '--help': io.out(HELP); return 0;
     default: io.err(`nsit: unknown command ${cmd}\n\n${HELP}`); return 1;
   }
