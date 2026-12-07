@@ -43,10 +43,18 @@ test('command rule is delivered before a matching Bash command, once', async () 
   const ev = (command) => handle('PreToolUse', { cwd: root, session_id: 's1', tool_name: 'Bash', tool_input: { command } });
   assert.equal(await ev('ls'), null);
   const out = await ev('cd api && npm test');
-  assert.equal(out.hookSpecificOutput.hookEventName, 'PreToolUse');
-  assert.match(text(out), /Instead: `npm run test:unit`/);
-  assert.equal(await ev('npm test'), null);
+  assert.equal(out.hookSpecificOutput.permissionDecision, 'deny', 'a lesson with an alternative stops the known-bad command once');
+  assert.match(out.hookSpecificOutput.permissionDecisionReason, /Run `npm run test:unit` instead/);
+  assert.equal(await ev('npm test'), null, 'second attempt goes through');
   assert.equal(await handle('PreToolUse', { cwd: root, session_id: 's1', tool_name: 'Read', tool_input: { file_path: 'x' } }), null);
+});
+
+test('a command rule without an alternative is a reminder, not a block', async () => {
+  const root = tempRepo();
+  await addRule(root, { text: 'Deploys need a changelog entry', scope: { commands: ['deploy'] } });
+  const out = await handle('PreToolUse', { cwd: root, session_id: 's1', tool_name: 'Bash', tool_input: { command: './deploy.sh' } });
+  assert.equal(out.hookSpecificOutput.permissionDecision, undefined);
+  assert.match(text(out), /changelog entry/);
 });
 
 test('after compaction, rules shown earlier are sent again', async () => {

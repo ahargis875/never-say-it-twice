@@ -10,6 +10,9 @@ import { fit, TURN_BUDGET_TOKENS } from './deliver.mjs';
 import { scrub } from './scrub.mjs';
 import { estimateTokens } from './state.mjs';
 import { runMaintenance, reportLines } from './maintain.mjs';
+import { signature, isFixFor, lessonDraft, lessonMatches, hiddenFailure, PAIR_WINDOW } from './failures.mjs';
+import { recordRule } from './record.mjs';
+import { save } from './store.mjs';
 
 // Commands after which rules may have ended or their code moved.
 const STATE_CHANGING = /(^|[;&|]\s*|\s)(git\s+(merge|pull|checkout|switch|rebase|tag|commit|reset|mv|rm|cherry-pick|revert|am|stash)|mv|rm|rmdir)\b/;
@@ -62,13 +65,19 @@ export async function sessionStart(input, root) {
     `When the person states a lasting decision, constraint or preference, record it before continuing: invoke the nsit:remember skill, then run \`${CLI} add\` with a JSON object on stdin. List: \`${CLI} list\`; details: \`${CLI} show <id>\`.`,
   ];
   if (maint.length) lines.push('Since last time:', ...maint.map((l) => `- ${l}`));
+  // Command lessons up front, so the first attempt is already the right one.
+  const lessons = rulesNow.filter((r) => r.kind === 'lesson' && r.scope?.commands?.length);
+  if (lessons.length) {
+    const { text: lt, shown } = fit('Command lessons from earlier sessions (nsit) — use these from the first try:', lessons, 160);
+    if (lt) { lines.push(lt); sess.shown = [...new Set([...(source === 'startup' || source === 'clear' ? [] : sess.shown), ...shown])]; }
+  }
   // After compaction or resume, scoped rules shown earlier may have been
   // summarised away: send them again.
   if ((source === 'compact' || source === 'resume') && sess.shown.length) {
     const again = scoped(rulesNow).filter((r) => sess.shown.includes(r.id));
     const { text } = fit('Scoped project rules already given in this session (still apply):', again);
     if (text) lines.push(text);
-  } else if (source === 'startup' || source === 'clear') {
+  } else if ((source === 'startup' || source === 'clear') && !lessons.length) {
     sess.shown = [];
   }
   const text = lines.join('\n');
@@ -108,6 +117,18 @@ export async function preToolUse(input, root) {
   const candidates = scoped(activeRules(load(root))).filter((r) => ruleMatchesCommand(r, cmd));
   if (!candidates.length) return null;
   const state = readState(root);
+  const sess = sessionOf(state, input.session_id);
+  sess.denied = sess.denied || [];
+  // A command a lesson says fails here: stop it once and name what works.
+  const lesson = candidates.find((r) => r.kind === 'lesson' && r.instead && !sess.denied.includes(r.id));
+  if (lesson) {
+    sess.denied.push(lesson.id);
+    if (!sess.shown.includes(lesson.id)) sess.shown.push(lesson.id);
+    const reason = `Project lesson ${lesson.id} (nsit, ${String(lesson.said_at).slice(0, 10)}): ${lesson.why}. Run ${lesson.instead} instead — it is what works in this project.`;
+    recordInjection(sess, 'PreToolUse', reason);
+    writeState(root, state);
+    return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: scrub(reason) } };
+  }
   const text = deliver(state, input, 'PreToolUse', 'Project rule for this command (nsit):', candidates);
   writeState(root, state);
   return text ? ctx('PreToolUse', text) : null;
@@ -118,16 +139,79 @@ export async function postToolUse(input, root) {
   const cmd = input.tool_input?.command || '';
   const file = input.tool_input?.file_path || '';
   const relevant = (tool === 'Bash' && STATE_CHANGING.test(cmd)) || (/^(Edit|Write|MultiEdit)$/.test(tool) && WATCHED_FILES.test(file));
-  if (!relevant) return null;
-  const CLI = await cli();
   const state = readState(root);
   const sess = sessionOf(state, input.session_id);
-  const lines = maintenanceText(root, sess, CLI);
+  const CLI = await cli();
+  const lines = [];
+  if (tool === 'Bash' && cmd) {
+    const hidden = hiddenFailure(cmd, input.tool_response);
+    if (hidden) { const t = recordFailure(root, sess, cmd, hidden); if (t) lines.push(t.replace(/^nsit: /, '')); }
+    else lines.push(...learnFromSuccess(root, state, sess, cmd, CLI, input.session_id));
+  }
+  if (relevant) lines.push(...maintenanceText(root, sess, CLI));
   if (!lines.length) { writeState(root, state); return null; }
   const text = ['nsit:', ...lines.map((l) => `- ${l}`)].join('\n');
   recordInjection(sess, 'PostToolUse', text);
   writeState(root, state);
   return ctx('PostToolUse', text);
+}
+
+// A Bash command that worked: is it the fix for a recent failure?
+function learnFromSuccess(root, state, sess, cmd, CLI, sessionId) {
+  sess.bashSeq = (sess.bashSeq || 0) + 1;
+  const open = (sess.failures || []).filter((f) => !f.resolved && sess.bashSeq - f.seq <= PAIR_WINDOW);
+  const fixed = open.filter((f) => isFixFor(f, cmd)).reverse();
+  const out = [];
+  const seen = new Set();
+  for (const fail of fixed) {
+    fail.resolved = true;
+    if (seen.has(fail.primary)) continue;
+    seen.add(fail.primary);
+    out.push(...lessonFor(root, state, fail, cmd, CLI, sessionId));
+  }
+  return out;
+}
+
+function lessonFor(root, state, fail, cmd, CLI, sessionId) {
+  if (activeRules(load(root)).some((r) => lessonMatches(r, fail.primary))) return [];
+  const draft = lessonDraft(fail, cmd);
+  if (fail.commandLevel) {
+    const res = recordRule(root, draft);
+    state.pending = null;
+    if (res.status === 'added') return [`Recorded lesson ${res.rule.id}: ${res.rule.text} — ${res.rule.why}. It will be shown before \`${fail.primary}\` is tried again. If it is wrong, \`${CLI} end ${res.rule.id} --reason "..."\`.`];
+    return [];
+  }
+  state.pending = { at: Date.now(), strong: true, cues: ['failed command, then a working one'], session_id: sessionId || null };
+  return [`\`${fail.primary}\` failed (${fail.errLine || 'non-zero exit'}) and \`${draft.instead.replace(/`/g, '')}\` then worked. If that will hold next time (it is about the command, not a code bug you just fixed), record a lesson: \`${CLI} add\` with ${JSON.stringify(draft)} (fix "why" if needed). Otherwise run \`${CLI} skip\`.`];
+}
+
+export async function postToolUseFailure(input, root) {
+  if (input.tool_name !== 'Bash') return null;
+  const cmd = input.tool_input?.command;
+  if (!cmd || input.is_interrupt) return null;
+  const state = readState(root);
+  const sess = sessionOf(state, input.session_id);
+  const text = recordFailure(root, sess, cmd, input.error);
+  writeState(root, state);
+  return text ? ctx('PostToolUseFailure', text) : null;
+}
+
+function recordFailure(root, sess, cmd, error) {
+  sess.bashSeq = (sess.bashSeq || 0) + 1;
+  const sig = signature(cmd, error);
+  sess.failures = [...(sess.failures || []), { ...sig, seq: sess.bashSeq, at: new Date().toISOString() }].slice(-10);
+  // Run despite a lesson and failed the same way: that lesson was broken.
+  const ledger = load(root);
+  const lesson = ledger.rules.find((r) => r.status === 'active' && lessonMatches(r, sig.primary));
+  let text = '';
+  if (lesson) {
+    lesson.broken = (lesson.broken || 0) + 1;
+    lesson.history = [...(lesson.history || []), { at: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'), event: 'broken', note: `ran ${sig.primary} again: ${sig.errLine}` }];
+    save(root, ledger);
+    text = `nsit: this is the failure lesson ${lesson.id} warns about. ${lesson.instead ? `Run ${lesson.instead} instead.` : lesson.text}`;
+    recordInjection(sess, 'PostToolUseFailure', text);
+  }
+  return text;
 }
 
 export async function subagentStart(input, root) {
@@ -164,6 +248,7 @@ const HANDLERS = {
   UserPromptSubmit: userPromptSubmit,
   PreToolUse: preToolUse,
   PostToolUse: postToolUse,
+  PostToolUseFailure: postToolUseFailure,
   SubagentStart: subagentStart,
   Stop: stop,
 };

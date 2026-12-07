@@ -68,6 +68,18 @@
           }
         ]
       }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/nsit\" hook PostToolUseFailure",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   }
 }

@@ -4,13 +4,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { execFileSync } from 'node:child_process';
 import { projectRoot } from './paths.mjs';
-import { load, save, buildRule, endRule, activeRules, findRule, describeScope, describeUntil, displayTime, saidByLine, serialize } from './store.mjs';
+import { load, save, endRule, activeRules, findRule, describeScope, describeUntil, displayTime, saidByLine, serialize } from './store.mjs';
 import { writeViews } from './render.mjs';
 import { updateState } from './state.mjs';
 import { runHook } from './hooks.mjs';
-import { baselineUntil } from './expiry.mjs';
+import { recordRule } from './record.mjs';
 import { ruleAnchors, withFingerprints } from './stale.mjs';
 import { runMaintenance, reportLines } from './maintain.mjs';
 
@@ -38,12 +37,6 @@ function readStdin() {
   } catch { return ''; }
 }
 
-function gitUser(root) {
-  try {
-    return execFileSync('git', ['config', 'user.name'], { cwd: root, stdio: ['ignore', 'pipe', 'ignore'], timeout: 2000 }).toString().trim();
-  } catch { return ''; }
-}
-
 export function deliveredVia(r) {
   if (r.scope?.global) return 'CLAUDE.md (every session)';
   const via = [];
@@ -58,10 +51,6 @@ function oneLine(r) {
   return `${r.id}  [${r.kind}, ${scope}]  ${r.text} — ${r.why}`;
 }
 
-function normText(s) {
-  return String(s).toLowerCase().replace(/[`'".,;:!?()]/g, '').replace(/\s+/g, ' ').trim();
-}
-
 function cmdAdd(root, args, io) {
   const raw = typeof args.json === 'string' ? args.json : io.stdin();
   let input;
@@ -69,29 +58,16 @@ function cmdAdd(root, args, io) {
     io.err(`nsit add: input is not valid JSON (${e.message}). Pass one JSON object on stdin or with --json.`);
     return 1;
   }
-  const ledger = load(root);
-  const taken = new Set(ledger.rules.map((r) => r.id));
-  const { rule, errors } = buildRule(input, { now: io.now(), defaultUser: gitUser(root) || process.env.USER || 'user', taken });
-  if (errors) {
-    io.err(`nsit add: not saved. Missing or invalid:\n${errors.map((e) => `  - ${e}`).join('\n')}`);
+  const res = recordRule(root, input, { now: io.now() });
+  if (res.status === 'invalid') {
+    io.err(`nsit add: not saved. Missing or invalid:\n${res.errors.map((e) => `  - ${e}`).join('\n')}`);
     return 1;
   }
-  const dup = activeRules(ledger).find((r) => normText(r.text) === normText(rule.text));
-  if (dup) {
-    dup.confirmed = (dup.confirmed || 1) + 1;
-    dup.history = [...(dup.history || []), { at: rule.said_at, event: 'confirmed', note: `${rule.said_by}: "${rule.quote}"` }];
-    save(root, ledger);
-    writeViews(root, ledger);
-    updateState(root, (s) => { s.pending = null; });
-    io.out(`Already recorded as ${dup.id} (confirmed ${dup.confirmed}×): ${dup.text}`);
+  const rule = res.rule;
+  if (res.status === 'confirmed') {
+    io.out(`Already recorded as ${rule.id} (confirmed ${rule.confirmed}×): ${rule.text}`);
     return 0;
   }
-  rule.until = baselineUntil(root, rule.until);
-  rule.anchors = withFingerprints(root, ruleAnchors(rule));
-  ledger.rules.push(rule);
-  save(root, ledger);
-  const views = writeViews(root, ledger);
-  updateState(root, (s) => { s.pending = null; s.lastAdded = rule.id; });
   io.out([
     `Recorded ${rule.id}: ${rule.text}`,
     `  why: ${rule.why}`,
@@ -99,7 +75,7 @@ function cmdAdd(root, args, io) {
     `  applies to: ${describeScope(rule.scope)}`,
     `  ends when: ${describeUntil(rule.until)}`,
     `  delivered via: ${deliveredVia(rule)}`,
-    ...(views.overBudget ? ['  warning: more than 25 global rules; run `nsit list` and merge or scope some.'] : []),
+    ...(res.views.overBudget ? ['  warning: more than 25 global rules; run `nsit list` and merge or scope some.'] : []),
   ].join('\n'));
   return 0;
 }
