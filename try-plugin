@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Run Claude Code the way the judges do: only this plugin, project/local settings,
+# no auto memory. Extra arguments are passed to claude (e.g. -p "prompt").
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export CLAUDE_CODE_DISABLE_AUTO_MEMORY=1
+exec claude --setting-sources project,local --plugin-dir "$ROOT/solution" "$@"

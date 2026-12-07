@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Hand-in checks. Prints PASS/FAIL per check; exits 1 if any FAIL.
+set -uo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$ROOT"
+fail=0
+pass() { printf 'PASS  %s\n' "$1"; }
+bad()  { printf 'FAIL  %s\n' "$1"; fail=1; }
+
+node -e 'process.exit(+process.versions.node.split(".")[0] >= 18 ? 0 : 1)' \
+  && pass "node >= 18" || bad "node >= 18 required"
+
+for f in .claude-plugin/marketplace.json solution/.claude-plugin/plugin.json solution/hooks/hooks.json; do
+  node -e 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))' "$f" 2>/dev/null \
+    && pass "valid JSON: $f" || bad "missing or invalid JSON: $f"
+done
+
+node -e '
+const m=require("./.claude-plugin/marketplace.json");
+const p=require("./solution/.claude-plugin/plugin.json");
+const e=m.plugins&&m.plugins.find(x=>x.name===p.name);
+if(!e||e.source!=="./solution") process.exit(1);
+if(!m.owner||!m.owner.name||m.owner.name==="CHANGE-ME") process.exit(2);
+' ; rc=$?
+case $rc in
+  0) pass "marketplace points at solution/ and owner.name is set" ;;
+  2) bad  "marketplace owner.name is still CHANGE-ME" ;;
+  *) bad  "marketplace entry for the plugin missing or not ./solution" ;;
+esac
+
+# Secret scan over tracked and untracked (not ignored) files.
+pattern='(sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|[Bb]earer [A-Za-z0-9._-]{20,}|[a-z]+://[^/[:space:]:@]+:[^/[:space:]@]+@)'
+hits=$(git ls-files -co --exclude-standard -z | xargs -0 grep -nIE "$pattern" -- 2>/dev/null | grep -v '^check:' | grep -v '/test/fixtures/' || true)
+[ -z "$hits" ] && pass "no secrets found" || { bad "possible secrets:"; echo "$hits" | sed 's/^/      /'; }
+
+if ls solution/test/*.test.mjs >/dev/null 2>&1; then
+  (cd solution && node --test test/ >/tmp/nsit-check-tests.log 2>&1) \
+    && pass "unit tests" || bad "unit tests (see /tmp/nsit-check-tests.log)"
+else
+  pass "unit tests (none yet)"
+fi
+
+exit $fail

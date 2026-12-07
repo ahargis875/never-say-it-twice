@@ -1,0 +1,16 @@
+{
+  "name": "nsit-marketplace",
+  "owner": {
+    "name": "CHANGE-ME"
+  },
+  "metadata": {
+    "description": "Never say it twice: a Claude Code plugin that remembers project rules with why, who, when, scope and end conditions."
+  },
+  "plugins": [
+    {
+      "name": "nsit",
+      "source": "./solution",
+      "description": "Never say it twice: one readable ledger of project rules with why, who, when, scope and end conditions."
+    }
+  ]
+}
