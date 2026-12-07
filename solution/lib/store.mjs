@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { scrubDeep } from './scrub.mjs';
 import { ledgerPath, archivePath, writeFileAtomic } from './paths.mjs';
+import { patternFor } from './failures.mjs';
 
 export const KINDS = ['rule', 'lesson', 'constraint'];
 export const UNTIL_TYPES = ['date', 'branch-merged', 'tag-exists', 'version-gte', 'file-exists', 'file-missing', 'commit-matches', 'ask'];
@@ -152,7 +153,21 @@ function normUntil(u) {
 
 function normEnforce(e) {
   if (!e) return null;
-  return { level: e.level === 'block' ? 'block' : 'remind', paths: list(e.paths), commands: list(e.commands) };
+  const out = { level: e.level === 'block' ? 'block' : 'remind', paths: list(e.paths), commands: list(e.commands) };
+  return out.paths.length || out.commands.length ? out : null;
+}
+
+// When no matcher was given, derive one from the usual phrasings:
+// "Use `X`, not `Y`" / "Don't run `Y`" → commands; "Don't edit `path`" → paths.
+export function deriveEnforce(text) {
+  const t = String(text || '');
+  const cmd = t.match(/\b(?:use|run)\s+`[^`]+`[^`]{0,20}?\b(?:not|instead of|rather than)\s+`([^`]+)`/i)
+    || t.match(/\b(?:don'?t|do not|never)\s+(?:use|run|call)\s+`([^`]+)`/i);
+  const path = t.match(/\b(?:don'?t|do not|never)\s+(?:edit|touch|modify|change|write to|commit to)\s+`([^`]+)`/i);
+  const out = { level: 'remind', paths: [], commands: [] };
+  if (cmd && /^[\w./@-]+(\s+[\w:./@-]+)*$/.test(cmd[1].trim())) out.commands.push(patternFor(cmd[1].trim()));
+  if (path && !/\s/.test(path[1].trim())) out.paths.push(path[1].trim().replace(/^\.\//, '').replace(/\/$/, '/**'));
+  return out.commands.length || out.paths.length ? out : null;
 }
 
 // Turn CLI input into a complete rule, or return the list of what is missing.
@@ -189,7 +204,7 @@ export function buildRule(input, { now = new Date(), defaultUser = 'user', taken
     scope,
     until: until.value,
     instead: str(input.instead) || undefined,
-    enforce: normEnforce(input.enforce),
+    enforce: normEnforce(input.enforce) || (kind === 'lesson' ? null : deriveEnforce(text)),
     broken: 0,
     confirmed: 1,
     history: [{ at: said_at, event: 'added' }],

@@ -163,6 +163,16 @@ function cmdConfirm(root, args, io) {
   return 0;
 }
 
+// Only the person runs this: a one-time exception to a blocked rule.
+function cmdAllow(root, args, io) {
+  const id = args._[1];
+  const r = id && findRule(load(root), id);
+  if (!r || r.status !== 'active') { io.err(`nsit allow: no active rule ${id || '(missing id)'}`); return 1; }
+  updateState(root, (s) => { s.allow = { ...(s.allow || {}), [r.id]: 'once' }; });
+  io.out(`Allowed once: the next attempt that breaks ${r.id} ("${r.text}") goes through. The rule stays in force.`);
+  return 0;
+}
+
 function cmdRender(root, args, io) {
   const ledger = load(root);
   save(root, ledger);
@@ -185,6 +195,7 @@ const HELP = `nsit — never say it twice
   nsit check          end rules whose condition is met, follow renames, flag stale rules and CLAUDE.md lines
   nsit update <id> --replace old=new | --text "..." | --why "..." | --instead "..."
   nsit confirm <id>   the rule still applies after its code changed
+  nsit allow <id> --once   (for the person) let the next blocked attempt through once
 `;
 
 export async function main(argv, io = defaultIo()) {
@@ -202,6 +213,7 @@ export async function main(argv, io = defaultIo()) {
     case 'check': return cmdCheck(root, args, io);
     case 'update': return cmdUpdate(root, args, io);
     case 'confirm': return cmdConfirm(root, args, io);
+    case 'allow': return cmdAllow(root, args, io);
     case undefined: case 'help': case '--help': io.out(HELP); return 0;
     default: io.err(`nsit: unknown command ${cmd}\n\n${HELP}`); return 1;
   }

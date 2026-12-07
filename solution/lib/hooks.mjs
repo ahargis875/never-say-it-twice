@@ -13,6 +13,7 @@ import { runMaintenance, reportLines } from './maintain.mjs';
 import { signature, isFixFor, lessonDraft, lessonMatches, hiddenFailure, PAIR_WINDOW } from './failures.mjs';
 import { recordRule } from './record.mjs';
 import { save } from './store.mjs';
+import { judge, isCorrection, correctedRule, recordBreak, ruleCitation, BLOCK_AFTER } from './enforce.mjs';
 
 // Commands after which rules may have ended or their code moved.
 const STATE_CHANGING = /(^|[;&|]\s*|\s)(git\s+(merge|pull|checkout|switch|rebase|tag|commit|reset|mv|rm|cherry-pick|revert|am|stash)|mv|rm|rmdir)\b/;
@@ -99,6 +100,16 @@ export async function userPromptSubmit(input, root) {
     if (cues.attribution) parts.push(`The remark credits "${cues.attribution}": use said_by "${cues.attribution}".`);
     if (cues.shortLived.length) parts.push(`It sounds short-lived (${cues.shortLived.map((s) => `"${s.cue}": ${s.hint}`).join('; ')}): give it an end condition ("until") rather than making it permanent.`);
   }
+  // "I told you…": the person is correcting a broken rule. Count it.
+  if (isCorrection(prompt)) {
+    const ledger = load(root);
+    const r = correctedRule(prompt, activeRules(ledger).filter((x) => x.kind !== 'lesson'));
+    if (r) {
+      const { escalated } = recordBreak(r, `corrected by the person: "${prompt.slice(0, 100)}"`);
+      save(root, ledger);
+      parts.push(`nsit: this looks like a correction about ${ruleCitation(r)}. Counted as broken ${r.broken}×${escalated || r.enforce.level === 'block' ? '; nsit now blocks attempts to break it' : `; at ${BLOCK_AFTER} it will be blocked`}. Follow it from here on.`);
+    }
+  }
   const cueText = parts.join(' ');
   if (cueText) recordInjection(sessionOf(state, input.session_id), 'UserPromptSubmit', cueText);
   // Task-scoped rules whose keywords appear in the prompt, and path-scoped
@@ -111,27 +122,40 @@ export async function userPromptSubmit(input, root) {
 }
 
 export async function preToolUse(input, root) {
-  if (input.tool_name !== 'Bash') return null;
-  const cmd = input.tool_input?.command;
-  if (!cmd) return null;
-  const candidates = scoped(activeRules(load(root))).filter((r) => ruleMatchesCommand(r, cmd));
-  if (!candidates.length) return null;
+  const tool = input.tool_name;
+  const toolInput = input.tool_input || {};
+  const ledger = load(root);
+  const active = activeRules(ledger);
   const state = readState(root);
   const sess = sessionOf(state, input.session_id);
-  sess.denied = sess.denied || [];
-  // A command a lesson says fails here: stop it once and name what works.
-  const lesson = candidates.find((r) => r.kind === 'lesson' && r.instead && !sess.denied.includes(r.id));
-  if (lesson) {
-    sess.denied.push(lesson.id);
-    if (!sess.shown.includes(lesson.id)) sess.shown.push(lesson.id);
-    const reason = `Project lesson ${lesson.id} (nsit, ${String(lesson.said_at).slice(0, 10)}): ${lesson.why}. Run ${lesson.instead} instead — it is what works in this project.`;
+  const deny = (reason) => {
     recordInjection(sess, 'PreToolUse', reason);
     writeState(root, state);
     return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: scrub(reason) } };
+  };
+  // 1. Enforced rules (any scope): remind and count, or block once broken twice.
+  state.allow = state.allow || {};
+  const verdict = judge(active, root, tool, toolInput, { allow: state.allow });
+  for (const id of verdict.consumed) delete state.allow[id];
+  if (verdict.changed) save(root, ledger);
+  if (verdict.deny) return deny(verdict.deny);
+  const extra = verdict.context;
+  // 2. Command lessons: deny once per session (always, once broken twice).
+  const cmd = tool === 'Bash' ? String(toolInput.command || '') : '';
+  const candidates = cmd ? scoped(active).filter((r) => ruleMatchesCommand(r, cmd)) : [];
+  sess.denied = sess.denied || [];
+  const lesson = candidates.find((r) => r.kind === 'lesson' && r.instead && (!sess.denied.includes(r.id) || (r.broken || 0) >= BLOCK_AFTER));
+  if (lesson) {
+    sess.denied.push(lesson.id);
+    if (!sess.shown.includes(lesson.id)) sess.shown.push(lesson.id);
+    return deny(`Project lesson ${lesson.id} (nsit, ${String(lesson.said_at).slice(0, 10)}): ${lesson.why}. Run ${lesson.instead} instead — it is what works in this project.`);
   }
-  const text = deliver(state, input, 'PreToolUse', 'Project rule for this command (nsit):', candidates);
+  // 3. Command-scoped rules not yet shown this session.
+  const text = candidates.length ? deliver(state, input, 'PreToolUse', 'Project rule for this command (nsit):', candidates) : '';
+  if (extra.length) recordInjection(sess, 'PreToolUse', extra.join('\n'));
   writeState(root, state);
-  return text ? ctx('PreToolUse', text) : null;
+  const all = [...extra.map((l) => `nsit: ${l}`), text].filter(Boolean).join('\n');
+  return all ? ctx('PreToolUse', all) : null;
 }
 
 export async function postToolUse(input, root) {

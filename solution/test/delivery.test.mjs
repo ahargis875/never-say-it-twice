@@ -32,7 +32,7 @@ test('path rule is delivered when the prompt names its folder, not others', asyn
 
 test('global rules are never injected by hooks (CLAUDE.md has them)', async () => {
   const root = tempRepo();
-  await addRule(root, { text: 'Use pnpm', scope: { global: true }, enforce: { commands: ['^npm'] } });
+  await addRule(root, { text: 'Use pnpm', scope: { global: true } });
   assert.equal(text(await handle('UserPromptSubmit', { cwd: root, session_id: 's1', prompt: 'use pnpm for checkout' })), '');
   assert.equal(await handle('PreToolUse', { cwd: root, session_id: 's1', tool_name: 'Bash', tool_input: { command: 'npm i' } }), null);
 });
