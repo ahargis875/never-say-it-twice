@@ -4,8 +4,11 @@
 import { projectRoot } from './paths.mjs';
 import { load, activeRules } from './store.mjs';
 import { detectCues } from './cues.mjs';
-import { readState, writeState, logError } from './state.mjs';
+import { readState, writeState, logError, sessionOf, recordInjection } from './state.mjs';
+import { matchesTask, matchesMentionedPath, ruleMatchesCommand } from './scope.mjs';
+import { fit, TURN_BUDGET_TOKENS } from './deliver.mjs';
 import { scrub } from './scrub.mjs';
+import { estimateTokens } from './state.mjs';
 
 const PENDING_TTL_MS = 30 * 60 * 1000;
 
@@ -15,38 +18,95 @@ async function cli() {
 
 const ctx = (event, text) => ({ hookSpecificOutput: { hookEventName: event, additionalContext: scrub(text) } });
 
+const scoped = (rules) => rules.filter((r) => !r.scope?.global);
+
+// Show rules not yet shown in this session; record what was shown.
+function deliver(state, input, event, header, candidates, budget = TURN_BUDGET_TOKENS) {
+  const sess = sessionOf(state, input.session_id);
+  const fresh = candidates.filter((r) => !sess.shown.includes(r.id));
+  const { text, shown } = fit(header, fresh, budget);
+  if (!text) return '';
+  sess.shown.push(...shown);
+  recordInjection(sess, event, text);
+  return text;
+}
+
 export async function sessionStart(input, root) {
   const CLI = await cli();
   const rules = activeRules(load(root));
   const global = rules.filter((r) => r.scope?.global).length;
-  const scoped = rules.length - global;
   const state = readState(root);
-  state.session = { id: input.session_id || null, started: new Date().toISOString(), source: input.source || 'startup', shown: [] };
+  const source = input.source || 'startup';
+  const sess = sessionOf(state, input.session_id);
   state.pending = null;
-  writeState(root, state);
   const lines = [
     rules.length
-      ? `nsit: this project keeps ${rules.length} recorded rule(s) in .claude/nsit/rules.md (${global} global, already in CLAUDE.md; ${scoped} scoped, shown only where they apply).`
+      ? `nsit: this project keeps ${rules.length} recorded rule(s) in .claude/nsit/rules.md (${global} global, already in CLAUDE.md; ${rules.length - global} scoped, shown only where they apply).`
       : 'nsit: no project rules recorded yet (.claude/nsit/rules.md).',
     `When the person states a lasting decision, constraint or preference, record it before continuing: invoke the nsit:remember skill, then run \`${CLI} add\` with a JSON object on stdin. List: \`${CLI} list\`; details: \`${CLI} show <id>\`.`,
   ];
-  return ctx('SessionStart', lines.join('\n'));
+  // After compaction or resume, scoped rules shown earlier may have been
+  // summarised away: send them again.
+  if ((source === 'compact' || source === 'resume') && sess.shown.length) {
+    const again = scoped(rules).filter((r) => sess.shown.includes(r.id));
+    const { text } = fit('Scoped project rules already given in this session (still apply):', again);
+    if (text) lines.push(text);
+  } else if (source === 'startup' || source === 'clear') {
+    sess.shown = [];
+  }
+  const text = lines.join('\n');
+  recordInjection(sess, 'SessionStart', text);
+  writeState(root, state);
+  return ctx('SessionStart', text);
 }
 
 export async function userPromptSubmit(input, root) {
-  const cues = detectCues(input.prompt);
-  if (!cues.isDecision) return null;
-  const CLI = await cli();
+  const prompt = String(input.prompt || '');
+  const cues = detectCues(prompt);
   const state = readState(root);
-  state.pending = { at: Date.now(), strong: cues.isStrong, cues: cues.strong.length ? cues.strong : cues.weak, prompt_id: input.prompt_id || null, session_id: input.session_id || null };
+  const parts = [];
+  if (cues.isDecision) {
+    const CLI = await cli();
+    state.pending = { at: Date.now(), strong: cues.isStrong, cues: cues.strong.length ? cues.strong : cues.weak, prompt_id: input.prompt_id || null, session_id: input.session_id || null };
+    parts.push(`nsit: this message may state a lasting project rule (cues: ${state.pending.cues.join(', ')}).`);
+    parts.push(`If it does, record it first: invoke the nsit:remember skill, then run \`${CLI} add\` with {text, why, quote, said_by, scope, until, instead}. If it is only a one-off instruction for this task, run \`${CLI} skip\`.`);
+    if (cues.attribution) parts.push(`The remark credits "${cues.attribution}": use said_by "${cues.attribution}".`);
+    if (cues.shortLived.length) parts.push(`It sounds short-lived (${cues.shortLived.map((s) => `"${s.cue}": ${s.hint}`).join('; ')}): give it an end condition ("until") rather than making it permanent.`);
+  }
+  const cueText = parts.join(' ');
+  if (cueText) recordInjection(sessionOf(state, input.session_id), 'UserPromptSubmit', cueText);
+  // Task-scoped rules whose keywords appear in the prompt, and path-scoped
+  // rules for folders the prompt names (before any file is opened).
+  const candidates = scoped(activeRules(load(root))).filter((r) => matchesTask(r, prompt) || matchesMentionedPath(r, prompt));
+  const ruleText = deliver(state, input, 'UserPromptSubmit', 'Project rules for this task (nsit):', candidates, TURN_BUDGET_TOKENS - estimateTokens(cueText));
   writeState(root, state);
-  const parts = [
-    `nsit: this message may state a lasting project rule (cues: ${state.pending.cues.join(', ')}).`,
-    `If it does, record it first: invoke the nsit:remember skill, then run \`${CLI} add\` with {text, why, quote, said_by, scope, until, instead}. If it is only a one-off instruction for this task, run \`${CLI} skip\`.`,
-  ];
-  if (cues.attribution) parts.push(`The remark credits "${cues.attribution}": use said_by "${cues.attribution}".`);
-  if (cues.shortLived.length) parts.push(`It sounds short-lived (${cues.shortLived.map((s) => `"${s.cue}": ${s.hint}`).join('; ')}): give it an end condition ("until") rather than making it permanent.`);
-  return ctx('UserPromptSubmit', parts.join(' '));
+  const text = [ruleText, cueText].filter(Boolean).join('\n\n');
+  return text ? ctx('UserPromptSubmit', text) : null;
+}
+
+export async function preToolUse(input, root) {
+  if (input.tool_name !== 'Bash') return null;
+  const cmd = input.tool_input?.command;
+  if (!cmd) return null;
+  const candidates = scoped(activeRules(load(root))).filter((r) => ruleMatchesCommand(r, cmd));
+  if (!candidates.length) return null;
+  const state = readState(root);
+  const text = deliver(state, input, 'PreToolUse', 'Project rule for this command (nsit):', candidates);
+  writeState(root, state);
+  return text ? ctx('PreToolUse', text) : null;
+}
+
+export async function subagentStart(input, root) {
+  // Subagents load CLAUDE.md themselves; give them the scoped rules this
+  // session has been following.
+  const state = readState(root);
+  const sess = sessionOf(state, input.session_id);
+  const rules = scoped(activeRules(load(root))).filter((r) => sess.shown.includes(r.id));
+  const { text } = fit('Project rules the main session is following (nsit); they apply to your work too:', rules);
+  if (!text) return null;
+  recordInjection(sess, 'SubagentStart', text);
+  writeState(root, state);
+  return ctx('SubagentStart', text);
 }
 
 export async function stop(input, root) {
@@ -68,6 +128,8 @@ export async function stop(input, root) {
 const HANDLERS = {
   SessionStart: sessionStart,
   UserPromptSubmit: userPromptSubmit,
+  PreToolUse: preToolUse,
+  SubagentStart: subagentStart,
   Stop: stop,
 };
 

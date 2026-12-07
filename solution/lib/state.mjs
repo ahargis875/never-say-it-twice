@@ -28,3 +28,30 @@ export function logError(root, where, err) {
     fs.appendFileSync(path.join(stateDir(root), 'errors.log'), `${new Date().toISOString()} ${where}: ${scrub(String(err?.stack || err).slice(0, 2000))}\n`);
   } catch { /* never throw from the error path */ }
 }
+
+const MAX_SESSIONS = 20;
+
+// Per-session record inside the project state: rules already shown (so each
+// is injected at most once per session) and an injected-token tally.
+export function sessionOf(state, id) {
+  const key = id || 'unknown';
+  state.sessions = state.sessions || {};
+  if (!state.sessions[key]) {
+    state.sessions[key] = { started: new Date().toISOString(), shown: [], injected: [], tokens: 0 };
+    const keys = Object.keys(state.sessions);
+    if (keys.length > MAX_SESSIONS) {
+      keys.sort((a, b) => String(state.sessions[a].started).localeCompare(String(state.sessions[b].started)));
+      for (const k of keys.slice(0, keys.length - MAX_SESSIONS)) delete state.sessions[k];
+    }
+  }
+  return state.sessions[key];
+}
+
+export const estimateTokens = (s) => Math.ceil(String(s || '').length / 4);
+
+export function recordInjection(sess, event, text) {
+  const tokens = estimateTokens(text);
+  sess.tokens = (sess.tokens || 0) + tokens;
+  sess.injected = [...(sess.injected || []), { at: new Date().toISOString(), event, tokens }].slice(-200);
+  return tokens;
+}
