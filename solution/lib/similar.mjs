@@ -30,11 +30,18 @@ const KIND = new Map(Object.entries({
   bundle: ['vite', 'webpack', 'rollup', 'esbuild', 'parcel', 'turbopack'],
   'py-pm': ['pip', 'pip3', 'uv', 'poetry', 'pipenv', 'pdm', 'hatch', 'conda'],
 }).flatMap(([k, ws]) => ws.map((w) => [w, k])));
-const KIND_WORDS = { test: /^(test|tests|testing|unit|runner)$/, lint: /^(lint|linting|linter)$/, format: /^(format|formatting|formatter)$/, bundle: /^(bundle|bundler|bundling|build)$/, 'js-pm': /^(package|packages|install|installs|manager|dependencies|deps)$/, 'py-pm': /^(package|packages|install|installs|manager|dependencies|deps)$/ };
+const KIND_WORDS = { test: /^(test|tests|testing|unit|runner)$/, lint: /^(lint|linting|linter)$/, format: /^(format|formatting|formatter)$/, bundle: /^(bundle|bundler|bundling|build)$/, 'js-pm': /^(package|packages|install|installs|manager|dependencies|dependency|deps|dep|lockfile|lock)$/, 'py-pm': /^(package|packages|install|installs|manager|dependencies|dependency|deps|dep|lockfile|lock)$/ };
 const kindOf = (w) => KIND.get(w) || familyOf(w);
 
 const stem = (w) => w.replace(/(ies)$/, 'y').replace(/(?<=[a-z]{3})(es|s)$/, '');
 const isPathLike = (v) => /\//.test(v) || /\.[a-z0-9]{1,5}$/i.test(v) || /^\.\w/.test(v);
+
+// "npm install <pkg>" is the npm choice itself; "npm run lint" is more.
+const GENERIC_USE = /^(install|i|add|ci|remove|rm|uninstall|update|upgrade|dlx|exec|x)$/;
+function genericKey(v) {
+  const toks = v.toLowerCase().trim().split(/\s+/);
+  return toks.slice(1).every((w) => GENERIC_USE.test(w) || w.startsWith('<') || w.startsWith('-')) ? toks[0] : toks.join(' ');
+}
 
 // Parse a statement into subject tokens, anchors and value choices.
 export function analyze(text) {
@@ -49,7 +56,7 @@ export function analyze(text) {
       const v = m[1].trim();
       const first = v.split(/\s+/)[0].toLowerCase();
       const fam = kindOf(first);
-      if (fam) { choices.push({ key: v.toLowerCase().replace(/\s+/g, ' '), family: fam, negated }); subject.add(`fam:${fam}`); }
+      if (fam) { choices.push({ key: genericKey(v), family: fam, negated }); subject.add(`fam:${fam}`); }
       else if (/^\d+(\.\d+)*$/.test(v)) choices.push({ key: v, family: 'num', negated });
       else { const a = v.replace(/^\.\//, '').replace(/\/\*\*$|\/$/, '').toLowerCase(); anchors.add(a); subject.add(`a:${a}`); }
     }
@@ -104,7 +111,11 @@ export function compare(a, b) {
   const B = analyze(b.text);
   const score = jaccard(A.subject, B.subject);
   const sharedAnchor = [...A.anchors].some((x) => B.anchors.has(x));
-  const same = score >= 0.5 || (sharedAnchor && score >= 0.25);
+  // One says nothing beyond the other's subject, and both name a tool kind:
+  // "Install dependencies with `npm install`" vs "Use `pnpm`; the lockfile is …".
+  const inner = [...A.subject].filter((x) => B.subject.has(x));
+  const nested = inner.some((x) => x.startsWith('fam:')) && (inner.length === A.subject.size || inner.length === B.subject.size);
+  const same = score >= 0.5 || (sharedAnchor && score >= 0.25) || nested;
   if (!same) return score >= 0.3 ? { relation: 'related', score, why: 'similar wording' } : null;
   const prefA = keys(A.choices, false); const rejA = keys(A.choices, true);
   const prefB = keys(B.choices, false); const rejB = keys(B.choices, true);

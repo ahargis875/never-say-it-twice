@@ -56,9 +56,13 @@ export function familyOf(program) {
   return FAMILY_OF.get(program) || null;
 }
 
+// Purposes that stand in for each other (make test → make check).
+const SAME_PURPOSE = [['test', 'check'], ['build', 'compile', 'bundle'], ['dev', 'start', 'serve']];
 function intentWords(simple) {
   const words = simple.toLowerCase().split(/[\s:/._-]+/);
-  return new Set(INTENTS.filter((i) => words.includes(i) || words.some((w) => w.startsWith(i))));
+  const found = new Set(INTENTS.filter((i) => words.includes(i) || words.some((w) => w.startsWith(i))));
+  for (const g of SAME_PURPOSE) if (g.some((i) => found.has(i))) g.forEach((i) => found.add(i));
+  return found;
 }
 
 export function firstErrorLine(error) {
@@ -67,6 +71,13 @@ export function firstErrorLine(error) {
   const hit = useful.find((l) => COMMAND_LEVEL.some((re) => re.test(l))) || useful.find((l) => /error|fail|not found|cannot|unable/i.test(l)) || useful[0] || '';
   return scrub(hit.replace(/^npm (error|ERR!)\s*/i, '').slice(0, 160));
 }
+
+// Output that says the code under test is wrong, not the command.
+const CODE_FAILURE = [/AssertionError/, /\bassert(ion)?\b.*\b(fail|error)/i, /\bexpected\b.*\b(to|but|received|got)\b/i, /^not ok\b/m, /^#\s*fail\s+[1-9]/m, /\b[1-9]\d*\s+(failed|failing)\b/i, /\bTests?:\s+[1-9]\d*\s+failed/i, /^FAILED\b/m, /SyntaxError|TypeError|ReferenceError|NameError|ImportError(?!.*No module)/];
+export const looksLikeCodeFailure = (text) => CODE_FAILURE.some((re) => re.test(String(text || '')));
+
+// The "fix" only narrows the failing command (npm test → npm test -- --grep x).
+export const isNarrowing = (failPrimary, successCmd) => primaryCommand(successCmd).startsWith(`${failPrimary} `);
 
 export function signature(cmd, error) {
   const primary = primaryCommand(cmd);
@@ -79,6 +90,7 @@ export function signature(cmd, error) {
     family: familyOf(program),
     errLine,
     commandLevel: COMMAND_LEVEL.some((re) => re.test(String(error || ''))),
+    codeFailure: looksLikeCodeFailure(error),
   };
 }
 

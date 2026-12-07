@@ -46,7 +46,7 @@ If it answers `not saved`, fix the listed fields and run it again. If it answers
 
 1. "use pnpm, not npm — the lockfile is pnpm (Dana decided)"
 ```json
-{"text": "Use `pnpm`, not `npm`", "why": "the lockfile is pnpm-lock.yaml", "quote": "use pnpm, not npm — the lockfile is pnpm (Dana decided)", "said_by": "Dana", "scope": {"global": true}, "instead": "`pnpm add <pkg>` / `pnpm install`", "enforce": {"commands": ["^npm (install|i|add|ci)\\b"]}}
+{"text": "Use `pnpm`, not `npm`", "why": "the lockfile is pnpm-lock.yaml", "quote": "use pnpm, not npm — the lockfile is pnpm (Dana decided)", "said_by": "Dana", "scope": {"global": true}, "instead": "`pnpm add <pkg>` / `pnpm install`", "enforce": {"commands": ["^npm\\b"]}}
 ```
 
 2. "leave checkout alone till the redesign branch lands, it'll conflict"

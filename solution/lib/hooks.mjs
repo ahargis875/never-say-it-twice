@@ -10,7 +10,8 @@ import { fit, TURN_BUDGET_TOKENS } from './deliver.mjs';
 import { scrub } from './scrub.mjs';
 import { estimateTokens } from './state.mjs';
 import { runMaintenance, reportLines } from './maintain.mjs';
-import { signature, isFixFor, lessonDraft, lessonMatches, hiddenFailure, PAIR_WINDOW } from './failures.mjs';
+import { signature, isFixFor, lessonDraft, lessonMatches, hiddenFailure, PAIR_WINDOW, isNarrowing } from './failures.mjs';
+import { WRITES } from './enforce.mjs';
 import { recordRule } from './record.mjs';
 import { save } from './store.mjs';
 import { judge, isCorrection, correctedRule, recordBreak, ruleCitation, BLOCK_AFTER } from './enforce.mjs';
@@ -167,6 +168,11 @@ export async function postToolUse(input, root) {
   const sess = sessionOf(state, input.session_id);
   const CLI = await cli();
   const lines = [];
+  // A file changed: open failures may have been fixed in the code, so a
+  // later success is no proof that the command itself was wrong.
+  if (/^(Edit|Write|MultiEdit|NotebookEdit)$/.test(tool) || (tool === 'Bash' && WRITES.test(cmd))) {
+    for (const f of sess.failures || []) if (!f.resolved) f.edited = true;
+  }
   if (tool === 'Bash' && cmd) {
     const hidden = hiddenFailure(cmd, input.tool_response);
     if (hidden) { const t = recordFailure(root, sess, cmd, hidden); if (t) lines.push(t.replace(/^nsit: /, '')); }
@@ -199,7 +205,10 @@ function learnFromSuccess(root, state, sess, cmd, CLI, sessionId) {
 function lessonFor(root, state, fail, cmd, CLI, sessionId) {
   if (activeRules(load(root)).some((r) => lessonMatches(r, fail.primary))) return [];
   const draft = lessonDraft(fail, cmd);
-  if (fail.commandLevel) {
+  // Recorded without asking when the error is about the command, or when
+  // nothing was edited between the failure and the working command (so the
+  // command was the fix) and the error was not a test/code failure.
+  if (fail.commandLevel || (!fail.edited && !fail.codeFailure && !isNarrowing(fail.primary, cmd))) {
     const res = recordRule(root, draft);
     state.pending = null;
     if (res.status === 'added') return [`Recorded lesson ${res.rule.id}: ${res.rule.text} — ${res.rule.why}. It will be shown before \`${fail.primary}\` is tried again. If it is wrong, \`${CLI} end ${res.rule.id} --reason "..."\`.`];

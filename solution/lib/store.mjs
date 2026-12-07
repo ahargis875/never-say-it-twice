@@ -157,6 +157,15 @@ function normEnforce(e) {
   return out.paths.length || out.commands.length ? out : null;
 }
 
+// Explicit matchers from Claude plus the ones the wording implies: "use
+// pnpm, not npm" covers every npm command even if Claude wrote only
+// "^npm install".
+function mergeEnforce(a, b) {
+  if (!a || !b) return a || b;
+  const u = (x, y) => [...new Set([...x, ...y])];
+  return { level: a.level === 'block' || b.level === 'block' ? 'block' : 'remind', paths: u(a.paths, b.paths), commands: u(a.commands, b.commands) };
+}
+
 // When no matcher was given, derive one from the usual phrasings:
 // "Use `X`, not `Y`" / "Don't run `Y`" → commands; "Don't edit `path`" → paths.
 export function deriveEnforce(text) {
@@ -204,7 +213,7 @@ export function buildRule(input, { now = new Date(), defaultUser = 'user', taken
     scope,
     until: until.value,
     instead: str(input.instead) || undefined,
-    enforce: normEnforce(input.enforce) || (kind === 'lesson' ? null : deriveEnforce(text)),
+    enforce: mergeEnforce(normEnforce(input.enforce), kind === 'lesson' ? null : deriveEnforce(text)),
     broken: 0,
     confirmed: 1,
     history: [{ at: said_at, event: 'added' }],

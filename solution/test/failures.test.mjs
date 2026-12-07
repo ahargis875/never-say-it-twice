@@ -37,6 +37,8 @@ test('what counts as a fix', () => {
   assert.ok(isFixFor(signature('pytest', 'ModuleNotFoundError: No module named app'), 'python -m pytest'));
   assert.ok(isFixFor(signature('npm run build', 'Missing script: "build"'), 'make build'), 'same purpose across tools');
   assert.ok(!isFixFor(signature('ls foo', 'No such file'), 'ls bar'), 'not a build/test tool');
+  assert.ok(isFixFor(signature('make test', 'Error: config missing'), 'make check'), 'test and check serve the same purpose');
+  assert.ok(!isFixFor(signature('make test', 'Error: config missing'), 'make deploy'));
   assert.ok(!signature('npm test', 'Exit code 1\n  ✖ adds numbers\n  AssertionError: 3 !== 4').commandLevel);
 });
 
@@ -138,4 +140,35 @@ test('one working command resolves every failure it fixes', async () => {
   await fail(root, 'npm run test:all', 'npm error Missing script: "test:all"');
   await ok(root, 'npm run test:unit');
   assert.equal(load(root).rules.length, 2);
+});
+
+// Block 8 fixes: the command was the fix when nothing changed in between.
+const S2 = 's-noedit';
+const pf = (root, command, error) => handle('PostToolUseFailure', { cwd: root, session_id: S2, tool_name: 'Bash', tool_input: { command }, error });
+const pok = (root, command) => handle('PostToolUse', { cwd: root, session_id: S2, tool_name: 'Bash', tool_input: { command }, tool_response: { stdout: 'ok', stderr: '' } });
+const RUNTIME = 'Exit code 1\nError: workspace config missing (tests moved to test:unit)';
+
+test('no edits between failure and success: the lesson is recorded without asking', async () => {
+  const root = tempRepo();
+  await pf(root, 'npm test', RUNTIME);
+  await pok(root, 'npm run test:unit');
+  assert.deepEqual(load(root).rules.map((r) => r.text), ['Use `npm run test:unit`, not `npm test`']);
+});
+
+test('a file edit in between, a test failure, or a narrowed command is not auto-recorded', async () => {
+  const root = tempRepo();
+  await pf(root, 'npm test', RUNTIME);
+  await handle('PostToolUse', { cwd: root, session_id: S2, tool_name: 'Edit', tool_input: { file_path: `${root}/src/a.js` } });
+  await pok(root, 'npm run test:unit');
+  await pf(root, 'npm run build', 'Exit code 1\nTypeError: x is not a function');
+  await pok(root, 'make build');
+  await pf(root, 'npm run lint', 'Exit code 1\nError: config not loaded');
+  await pok(root, 'npm run lint -- src/');
+  assert.equal(load(root).rules.length, 0);
+});
+
+test('explicit enforce matchers are merged with the ones the wording implies', async () => {
+  const { buildRule } = await import('../lib/store.mjs');
+  const { rule } = buildRule({ text: 'Use `pnpm`, not `npm`', why: 'w', quote: 'q', scope: { global: true }, enforce: { commands: ['^npm (install|i)\\b'] } });
+  assert.deepEqual(rule.enforce.commands, ['^npm (install|i)\\b', '^npm(\\s|$)']);
 });

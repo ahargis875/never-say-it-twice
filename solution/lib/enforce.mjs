@@ -11,7 +11,7 @@ export const BLOCK_AFTER = 2;
 
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 // Shell commands that change files.
-const WRITES = /(^|\s)(sed\s+-i|perl\s+-pi|tee\b|mv\b|rm\b|cp\b|truncate\b|touch\b|git\s+(checkout|restore|rm|mv)\b)|[^>&\d]>{1,2}\s*[^&\s]/;
+export const WRITES = /(^|\s)(sed\s+-i|perl\s+-pi|tee\b|mv\b|rm\b|cp\b|truncate\b|touch\b|git\s+(checkout|restore|rm|mv)\b)|[^>&\d]>{1,2}\s*[^&\s]/;
 
 function pathHit(root, globs, rel) {
   return rel && globs.some((g) => globToRegex(g).test(rel));
