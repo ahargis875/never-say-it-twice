@@ -26,7 +26,7 @@ A Claude Code plugin that keeps one small, readable ledger of project rules. For
 ## Install
 
 ```sh
-/plugin marketplace add <owner>/<repo>
+/plugin marketplace add ahargis875/never-say-it-twice
 /plugin install nsit@nsit-marketplace
 ```
 
