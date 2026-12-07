@@ -78,7 +78,7 @@ export function judge(rules, root, toolName, toolInput, { allow = {}, now = new 
     if (r.enforce.level === 'block') {
       r.blocked = (r.blocked || 0) + 1;
       out.changed = true;
-      out.deny = `Blocked by ${ruleCitation(r)}. It has been broken ${r.broken || 0}× before, so nsit now blocks it. Do the allowed alternative instead; only the person can make an exception (by running \`nsit allow ${r.id} --once\` themselves).`;
+      out.deny = `Blocked by ${ruleCitation(r)}. It has been broken ${r.broken || 0}× before, so nsit now blocks it. Do the allowed alternative instead; only the person can make an exception: if they asked for exactly this, tell them about the rule and ask; if they reply that they want it anyway ("yes, run it anyway, just this once"), the next attempt goes through once.`;
       return out;
     }
     const { escalated } = recordBreak(r, what, now);
@@ -86,6 +86,28 @@ export function judge(rules, root, toolName, toolInput, { allow = {}, now = new 
     out.context.push(`This breaks ${ruleCitation(r)}. It now counts as broken ${r.broken}×${escalated ? '; from now on nsit blocks it' : `; at ${BLOCK_AFTER} it will be blocked`}. Undo or redo this the allowed way unless the person asked for it.`);
   }
   return out;
+}
+
+// --- Exceptions the person asks for -----------------------------------
+
+const OVERRIDE = [/\banyway\b/i, /\b(just |only )?this (once|one time|time)\b/i, /\bjust once\b/i, /\b(make an |one )?exception\b/i, /\boverride\b/i, /\bignore (the|that|this) rule\b/i, /\bI know\b.*\b(rule|said|but)\b/i, /\b(yes|yeah|ok|okay|sure),? (run|do|use|edit) it\b/i, /\bdespite (the|that) rule\b/i];
+
+export const isOverride = (prompt) => OVERRIDE.some((re) => re.test(String(prompt || '')));
+
+// Which enforced rule does an explicit exception refer to? A command or
+// path in the prompt that the rule forbids, else the best word overlap.
+export function overriddenRule(prompt, rules, root) {
+  const enforced = rules.filter((r) => r.status === 'active' && r.enforce);
+  const p = String(prompt || '');
+  const ticks = [...p.matchAll(/`([^`]+)`/g)].map((m) => m[1]);
+  const pieces = [...ticks, ...p.split(/[,.;!?:]\s+|\n/)];
+  for (const r of enforced) {
+    for (const piece of pieces) {
+      const t = piece.replace(/^.*?\b(run|use|execute|exactly)\s+/i, '').trim();
+      if (attemptBreaks(r, root, 'Bash', { command: t }) || (r.enforce.paths?.length && attemptBreaks(r, root, 'Edit', { file_path: t }))) return r;
+    }
+  }
+  return correctedRule(p, enforced);
 }
 
 // --- Corrections from the person --------------------------------------

@@ -52,6 +52,9 @@ export const estimateTokens = (s) => Math.ceil(String(s || '').length / 4);
 export function recordInjection(sess, event, text) {
   const tokens = estimateTokens(text);
   sess.tokens = (sess.tokens || 0) + tokens;
-  sess.injected = [...(sess.injected || []), { at: new Date().toISOString(), event, tokens }].slice(-200);
+  // NSIT_TRACE=1 (tests only) also keeps the text, scrubbed when state is written.
+  const entry = { at: new Date().toISOString(), event, tokens };
+  if (process.env.NSIT_TRACE === '1') entry.text = String(text).slice(0, 4000);
+  sess.injected = [...(sess.injected || []), entry].slice(-200);
   return tokens;
 }

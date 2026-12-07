@@ -79,9 +79,11 @@ export class Run {
     const h = crypto.createHash('sha1').update(path.resolve(this.repo)).digest('hex').slice(0, 12);
     try { return JSON.parse(fs.readFileSync(path.join(os.tmpdir(), 'nsit', h, 'state.json'), 'utf8')); } catch { return {}; }
   }
+  // Injected entries {event, tokens, text} across sessions (text needs NSIT_TRACE=1).
   injected() {
     return Object.values(this.state().sessions || {}).flatMap((s) => s.injected || []);
   }
+  injectedText(from = 0) { return this.injected().slice(from).map((e) => e.text || '').join('\n'); }
 
   // Run one `claude -p` session (fresh, or --resume the previous one).
   async session(prompt, { resume = false } = {}) {
@@ -90,7 +92,7 @@ export class Run {
       '--setting-sources', 'project,local', '--plugin-dir', PLUGIN,
       '--allowedTools', 'Bash', 'Edit', 'Write', 'Read', 'Glob', 'Grep', 'Skill', 'MultiEdit'];
     if (resume && this.sessions.length) args.push('--resume', this.sessions.at(-1).id);
-    const env = { ...process.env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' };
+    const env = { ...process.env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', NSIT_TRACE: '1' };
     delete env.CLAUDE_PROJECT_DIR; delete env.NSIT_STATE_DIR; delete env.CLAUDECODE;
     const raw = await new Promise((resolve) => {
       const child = spawn('claude', args, { cwd: this.repo, env, stdio: ['ignore', 'pipe', 'pipe'] });

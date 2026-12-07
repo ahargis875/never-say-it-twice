@@ -127,8 +127,26 @@ export function fingerprint(root, a) {
   return undefined;
 }
 
+// Did the anchor exist when the rule was recorded? A name that never existed
+// (an API like `console.log`, an import path, a folder still to be made) is
+// not code the rule depends on, so it is never reported as gone.
+export function anchorExists(root, a) {
+  switch (a.kind) {
+    case 'path': case 'dir': return fs.existsSync(path.join(root, a.value));
+    case 'script': { const s = pkgScripts(root); return !s || s[a.value] != null; }
+    case 'make': { const t = makeTargets(root); return !t || t.has(a.value); }
+    case 'ident': return identFingerprint(root, a.value).found;
+    default: return true;
+  }
+}
+
 export function withFingerprints(root, anchors) {
-  return anchors.map((a) => { const fp = fingerprint(root, a); return fp ? { ...a, fp } : { ...a }; });
+  return anchors.map((a) => {
+    const fp = fingerprint(root, a);
+    const out = fp ? { ...a, fp } : { ...a };
+    if (!anchorExists(root, a)) out.absent = true;
+    return out;
+  });
 }
 
 function renameFor(root, value, kind, ctx) {

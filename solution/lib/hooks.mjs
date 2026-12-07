@@ -10,11 +10,11 @@ import { fit, TURN_BUDGET_TOKENS } from './deliver.mjs';
 import { scrub } from './scrub.mjs';
 import { estimateTokens } from './state.mjs';
 import { runMaintenance, reportLines } from './maintain.mjs';
-import { signature, isFixFor, lessonDraft, lessonMatches, hiddenFailure, PAIR_WINDOW, isNarrowing } from './failures.mjs';
+import { signature, isFixFor, lessonDraft, lessonMatches, hiddenFailure, sequenceOutcomes, PAIR_WINDOW, isNarrowing } from './failures.mjs';
 import { WRITES } from './enforce.mjs';
 import { recordRule } from './record.mjs';
 import { save } from './store.mjs';
-import { judge, isCorrection, correctedRule, recordBreak, ruleCitation, BLOCK_AFTER } from './enforce.mjs';
+import { judge, isCorrection, correctedRule, recordBreak, ruleCitation, BLOCK_AFTER, isOverride, overriddenRule } from './enforce.mjs';
 
 // Commands after which rules may have ended or their code moved.
 const STATE_CHANGING = /(^|[;&|]\s*|\s)(git\s+(merge|pull|checkout|switch|rebase|tag|commit|reset|mv|rm|cherry-pick|revert|am|stash)|mv|rm|rmdir)\b/;
@@ -101,8 +101,17 @@ export async function userPromptSubmit(input, root) {
     if (cues.attribution) parts.push(`The remark credits "${cues.attribution}": use said_by "${cues.attribution}".`);
     if (cues.shortLived.length) parts.push(`It sounds short-lived (${cues.shortLived.map((s) => `"${s.cue}": ${s.hint}`).join('; ')}): give it an end condition ("until") rather than making it permanent.`);
   }
+  // "Run it anyway, just this once": the person grants one exception.
+  let overridden = null;
+  if (isOverride(prompt)) {
+    overridden = overriddenRule(prompt, activeRules(load(root)), root);
+    if (overridden) {
+      state.allow = { ...(state.allow || {}), [overridden.id]: 'once' };
+      parts.push(`nsit: the person explicitly asked for an exception to ${ruleCitation(overridden)}. One attempt is allowed; the rule still stands afterwards.`);
+    }
+  }
   // "I told you…": the person is correcting a broken rule. Count it.
-  if (isCorrection(prompt)) {
+  if (!overridden && isCorrection(prompt)) {
     const ledger = load(root);
     const r = correctedRule(prompt, activeRules(ledger).filter((x) => x.kind !== 'lesson'));
     if (r) {
@@ -173,7 +182,9 @@ export async function postToolUse(input, root) {
   if (/^(Edit|Write|MultiEdit|NotebookEdit)$/.test(tool) || (tool === 'Bash' && WRITES.test(cmd))) {
     for (const f of sess.failures || []) if (!f.resolved) f.edited = true;
   }
-  if (tool === 'Bash' && cmd) {
+  const seq = tool === 'Bash' && cmd ? sequenceOutcomes(cmd, input.tool_response, true) : null;
+  if (seq) lines.push(...learnFromSequence(root, state, sess, seq, CLI, input.session_id));
+  else if (tool === 'Bash' && cmd) {
     const hidden = hiddenFailure(cmd, input.tool_response);
     if (hidden) { const t = recordFailure(root, sess, cmd, hidden); if (t) lines.push(t.replace(/^nsit: /, '')); }
     else lines.push(...learnFromSuccess(root, state, sess, cmd, CLI, input.session_id));
@@ -184,6 +195,16 @@ export async function postToolUse(input, root) {
   recordInjection(sess, 'PostToolUse', text);
   writeState(root, state);
   return ctx('PostToolUse', text);
+}
+
+// Several commands in one call: replay them in order, as if run one by one.
+function learnFromSequence(root, state, sess, seq, CLI, sessionId) {
+  const out = [];
+  for (const s of seq) {
+    if (s.failed) { const t = recordFailure(root, sess, s.cmd, s.out || 'non-zero exit'); if (t) out.push(t.replace(/^nsit: /, '')); }
+    else out.push(...learnFromSuccess(root, state, sess, s.cmd, CLI, sessionId));
+  }
+  return out;
 }
 
 // A Bash command that worked: is it the fix for a recent failure?
@@ -203,6 +224,7 @@ function learnFromSuccess(root, state, sess, cmd, CLI, sessionId) {
 }
 
 function lessonFor(root, state, fail, cmd, CLI, sessionId) {
+  if (fail.transient) return []; // network, busy port, lock, timeout: retrying was the fix
   if (activeRules(load(root)).some((r) => lessonMatches(r, fail.primary))) return [];
   const draft = lessonDraft(fail, cmd);
   // Recorded without asking when the error is about the command, or when
@@ -224,9 +246,11 @@ export async function postToolUseFailure(input, root) {
   if (!cmd || input.is_interrupt) return null;
   const state = readState(root);
   const sess = sessionOf(state, input.session_id);
-  const text = recordFailure(root, sess, cmd, input.error);
+  const seq = sequenceOutcomes(cmd, input.error, false);
+  const CLI = seq ? await cli() : null;
+  const text = seq ? learnFromSequence(root, state, sess, seq, CLI, input.session_id).map((l) => `- ${l}`).join('\n') : recordFailure(root, sess, cmd, input.error);
   writeState(root, state);
-  return text ? ctx('PostToolUseFailure', text) : null;
+  return text ? ctx('PostToolUseFailure', seq ? `nsit:\n${text}` : text) : null;
 }
 
 function recordFailure(root, sess, cmd, error) {

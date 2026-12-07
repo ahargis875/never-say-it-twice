@@ -28,7 +28,9 @@ export const claudeMdPath = (root) => path.join(root, 'CLAUDE.md');
 // Per-project scratch outside the repo, reachable from hooks and from the
 // CLI that Claude runs through Bash (which does not see CLAUDE_PLUGIN_DATA).
 export function stateDir(root) {
-  const h = crypto.createHash('sha1').update(path.resolve(root)).digest('hex').slice(0, 12);
+  // Windows: C:\x and c:/x are the same project.
+  const key = process.platform === 'win32' ? path.resolve(root).toLowerCase() : path.resolve(root);
+  const h = crypto.createHash('sha1').update(key).digest('hex').slice(0, 12);
   const dir = path.join(process.env.NSIT_STATE_DIR || path.join(os.tmpdir(), 'nsit'), h);
   fs.mkdirSync(dir, { recursive: true });
   return dir;

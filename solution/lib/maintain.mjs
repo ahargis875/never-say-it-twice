@@ -7,7 +7,7 @@ import path from 'node:path';
 import { load, save } from './store.mjs';
 import { writeViews, START, END } from './render.mjs';
 import { runExpiry } from './expiry.mjs';
-import { ruleAnchors, withFingerprints, checkAnchor, applyFix, anchorsInText } from './stale.mjs';
+import { ruleAnchors, withFingerprints, checkAnchor, applyFix, anchorsInText, anchorExists, fingerprint } from './stale.mjs';
 import { rewritePath } from './stale.mjs';
 import { matchesCommand } from './scope.mjs';
 import { git } from './git.mjs';
@@ -41,6 +41,11 @@ export function checkRules(root, ledger, now = new Date()) {
     const issues = [];
     const fixes = [];
     for (const a of r.anchors) {
+      if (a.absent) {
+        // Never existed when recorded: start tracking it once it appears.
+        if (anchorExists(root, a)) { delete a.absent; const fp = fingerprint(root, a); if (fp) a.fp = fp; changed = true; }
+        continue;
+      }
       const issue = checkAnchor(root, a, ctx);
       if (!issue || contrasted(r, a, issue)) continue;
       if (issue.problem === 'renamed') fixes.push({ a, issue });

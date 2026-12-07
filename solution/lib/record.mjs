@@ -77,6 +77,11 @@ export function recordRule(root, input, { now = new Date(), saidAt } = {}) {
     updateState(root, (s) => { s.pending = null; });
     return { ...res, status: 'confirmed', rule: d };
   }
+  // The person's own words say the old way changed ("actually", "switched",
+  // "from now on", "no longer"): a same-subject 'related' rule is replaced
+  // too, so nobody has to be asked in a run without a person.
+  const CHANGE = /\b(actually|from now on|going forward|switch(ed|ing)? (to|over)|mov(ed|ing) (to|over)|no longer|not anymore|instead|change of plan|update:|we now|now we|now use|replac(e|ed|ing))\b/i;
+  if (CHANGE.test(`${rule.quote} ${input.text || ''}`)) for (const m of matches) if (m.relation === 'related' && m.score >= 0.3 && m.other.kind === rule.kind) m.relation = 'conflict';
   const conflicts = matches.filter((m) => m.relation === 'conflict');
   // A lesson learned from a failure never overrides what a person decided.
   if (rule.kind === 'lesson' && conflicts.some((m) => m.other.kind !== 'lesson')) {

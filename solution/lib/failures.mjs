@@ -74,6 +74,10 @@ export function firstErrorLine(error) {
 
 // Output that says the code under test is wrong, not the command.
 const CODE_FAILURE = [/AssertionError/, /\bassert(ion)?\b.*\b(fail|error)/i, /\bexpected\b.*\b(to|but|received|got)\b/i, /^not ok\b/m, /^#\s*fail\s+[1-9]/m, /\b[1-9]\d*\s+(failed|failing)\b/i, /\bTests?:\s+[1-9]\d*\s+failed/i, /^FAILED\b/m, /SyntaxError|TypeError|ReferenceError|NameError|ImportError(?!.*No module)/];
+// Failures that say nothing about which command is right: the network, a
+// busy port or lock, a timeout, a missing login. Never turned into lessons.
+const TRANSIENT = [/\b(ETIMEDOUT|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EADDRINUSE|EBUSY|EPERM|EACCES)\b/, /\b(timed? ?out|timeout)\b/i, /address already in use|port \d+ (is )?(already )?in use/i, /\b(rate.?limit|too many requests|429|502|503|504)\b/i, /could not resolve host|network (is )?unreachable|connection (refused|reset)|getaddrinfo/i, /\block(file)?\b.*\b(exists|held|busy)|another (git )?process|index\.lock/i, /\b(not logged in|unauthori[sz]ed|authentication (failed|required)|permission denied)\b/i, /killed|out of memory|ENOMEM|SIGKILL|interrupted/i];
+export const looksTransient = (text) => TRANSIENT.some((re) => re.test(String(text || '')));
 export const looksLikeCodeFailure = (text) => CODE_FAILURE.some((re) => re.test(String(text || '')));
 
 // The "fix" only narrows the failing command (npm test → npm test -- --grep x).
@@ -91,6 +95,7 @@ export function signature(cmd, error) {
     errLine,
     commandLevel: COMMAND_LEVEL.some((re) => re.test(String(error || ''))),
     codeFailure: looksLikeCodeFailure(error),
+    transient: looksTransient(error),
   };
 }
 
@@ -162,4 +167,76 @@ export function hiddenFailure(cmd, response) {
   if (!out) return null;
   const s = String(out);
   return FAILURE_MARKS.some((re) => re.test(s)) || s.split('\n').some((l) => COMMAND_LEVEL.some((re) => re.test(l))) ? s : null;
+}
+
+// One Bash call that runs several commands in sequence (`npm test; echo
+// "exit: $?"; npm run test:unit`) reports only the last exit status. Split it
+// at top-level `;` and newlines and read each command's outcome from the
+// output: an `echo … $?` after it gives its exit code, and an echoed
+// separator (`echo ---`) cuts the output into per-command chunks. Returns
+// [{ cmd, failed, out }] for the tool commands, or null when the call is not
+// such a sequence or the output cannot be lined up with it.
+function splitSequence(cmd) {
+  const segs = [];
+  let cur = ''; let q = null;
+  for (let i = 0; i < cmd.length; i++) {
+    const c = cmd[i];
+    if (q) { cur += c; if (c === q && cmd[i - 1] !== '\\') q = null; continue; }
+    if (c === '"' || c === "'") { q = c; cur += c; continue; }
+    if (c === ';' || c === '\n') { if (cur.trim()) segs.push(cur.trim()); cur = ''; continue; }
+    // `a && b` runs b only after a worked; for reading outcomes it is a sequence
+    // (if a failed, b's marker is missing and the call is left alone).
+    if (c === '&' && cmd[i + 1] === '&') { if (cur.trim()) segs.push(cur.trim()); cur = ''; i++; continue; }
+    cur += c;
+  }
+  if (cur.trim()) segs.push(cur.trim());
+  return segs;
+}
+const unquote = (s) => s.trim().replace(/^(['"])(.*)\1$/s, '$2');
+const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+export function sequenceOutcomes(cmd, response, lastOk) {
+  const segs = splitSequence(String(cmd || ''));
+  if (segs.length < 2) return null;
+  const out = typeof response === 'string' ? response : [response?.stdout, response?.stderr].filter(Boolean).join('\n');
+  const lines = String(out || '').split('\n');
+  const items = []; // { cmd } | { mark: RegExp, exit: bool }
+  for (const s of segs) {
+    const m = s.match(/^(?:echo|printf)\s+(.*)$/s);
+    if (m) {
+      const arg = unquote(m[1].replace(/\s+[12]?>&?\s*\S+$/, ''));
+      if (!arg.trim()) continue;
+      const exit = /\$\?/.test(arg);
+      if (!exit && /\$/.test(arg)) continue;
+      items.push({ mark: new RegExp(`^\\s*${arg.split('$?').map((p) => escRe(p.replace(/\\n$/, '').trim())).join('\\s*(\\d+)\\s*')}\\s*$`), exit });
+    } else items.push({ cmd: s });
+  }
+  const tools = items.filter((x) => x.cmd && familyOf(programOf(primaryCommand(x.cmd))));
+  // One tool command needs its own exit echo to tell; several need any marker.
+  if (!tools.length || !items.some((x) => x.mark) || (tools.length === 1 && !items.some((x) => x.exit))) return null;
+  const res = [];
+  let pos = 0; let group = [];
+  const close = (chunk, code) => {
+    const t = group.filter((x) => familyOf(programOf(primaryCommand(x.cmd))));
+    t.forEach((x, i) => {
+      const last = i === t.length - 1;
+      const failed = last && code != null ? code !== 0 : FAILURE_MARKS.some((re) => re.test(chunk)) || chunk.split('\n').some((l) => COMMAND_LEVEL.some((re) => re.test(l)));
+      res.push({ cmd: x.cmd, failed, out: chunk });
+    });
+    group = [];
+  };
+  for (const it of items) {
+    if (it.cmd) { group.push(it); continue; }
+    let k = pos;
+    while (k < lines.length && !it.mark.test(lines[k])) k++;
+    if (k >= lines.length) return null; // output does not line up
+    const code = it.exit ? Number(lines[k].match(it.mark)[1]) : null;
+    close(lines.slice(pos, k).join('\n'), code);
+    pos = k + 1;
+  }
+  // After the last marker: the call's own exit status belongs to the last command.
+  const tail = group.some((x) => familyOf(programOf(primaryCommand(x.cmd))));
+  if (group.length) close(lines.slice(pos).join('\n'), null);
+  if (tail && !lastOk) res[res.length - 1].failed = true;
+  return res.length ? res : null;
 }

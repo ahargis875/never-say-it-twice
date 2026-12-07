@@ -15,6 +15,8 @@ import { runMaintenance, reportLines } from './maintain.mjs';
 import { tidyReport, tidyLines } from './tidy.mjs';
 import { humanLines, removeLines } from './similar.mjs';
 import { blame } from './record.mjs';
+import { pickRule, whyText, reportHtml } from './report.mjs';
+import os from 'node:os';
 
 export const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'nsit');
 export const CLI = `node "${BIN}"`;
@@ -256,6 +258,23 @@ function cmdRestore(root, args, io) {
   return 0;
 }
 
+function cmdWhy(root, args, io) {
+  const q = args._.slice(1).join(' ');
+  const ledger = load(root);
+  const r = q && pickRule(ledger, q);
+  if (!r) { io.err(`nsit why: no rule matches "${q}". Try \`nsit list --all\`.`); return 1; }
+  io.out(whyText(ledger, r));
+  return 0;
+}
+
+function cmdReport(root, args, io) {
+  const out = typeof args.out === 'string' ? path.resolve(io.cwd(), args.out) : path.join(os.tmpdir(), 'nsit', `report-${path.basename(root)}.html`);
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  fs.writeFileSync(out, reportHtml(root, { now: io.now() }));
+  io.out(`Wrote ${out}`);
+  return 0;
+}
+
 // Only the person runs this: a one-time exception to a blocked rule.
 function cmdAllow(root, args, io) {
   const id = args._[1];
@@ -294,6 +313,8 @@ const HELP = `nsit — never say it twice
   nsit drop-line <file>:<line>   remove a CLAUDE.md line (archived with who wrote it)
   nsit adopt <file>:<line> [--paths "a/**"] [--why "..."]   move a CLAUDE.md line into the ledger, optionally scoped
   nsit restore <id>   bring back an ended or replaced rule
+  nsit why <id|words> the full story of one rule: why, who, when, history, what it replaced
+  nsit report [--out file.html]   one self-contained HTML page of all rules, lessons, endings, breaks and tokens
 `;
 
 export async function main(argv, io = defaultIo()) {
@@ -317,6 +338,8 @@ export async function main(argv, io = defaultIo()) {
     case 'drop-line': return cmdDropLine(root, args, io);
     case 'adopt': return cmdAdopt(root, args, io);
     case 'restore': return cmdRestore(root, args, io);
+    case 'why': return cmdWhy(root, args, io);
+    case 'report': return cmdReport(root, args, io);
     case undefined: case 'help': case '--help': io.out(HELP); return 0;
     default: io.err(`nsit: unknown command ${cmd}\n\n${HELP}`); return 1;
   }

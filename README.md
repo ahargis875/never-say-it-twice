@@ -17,11 +17,11 @@ A Claude Code plugin that keeps one small, readable ledger of project rules. For
 | Job | How | Where it writes | How to see it |
 | --- | --- | --- | --- |
 | **Remember** a decision said in passing, with why, who and when | A cue detector on each prompt tells Claude to record it with the `remember` skill. A Stop backstop makes Claude record it, or say it isn't a rule, before finishing | `.claude/nsit/rules.md` | `/nsit:rules`, `nsit show <id>` |
-| **End** rules when their condition is met, and follow **moved code** | End conditions are checked at session start and after git commands: date, branch merged, tag, version, file exists or missing, commit message, or "ask". Paths, scripts and identifiers in rules and in human-written `CLAUDE.md` lines are fingerprinted. Renames are followed, and changed code is flagged | `archive.md`, `CLAUDE.md` lines fixed in place | "Since last time" notes at session start; `nsit check` |
+| **End** rules when their condition is met, and follow **moved code** | End conditions are checked at session start and after git commands: date, branch merged, tag, version, file exists or missing, commit message, or "ask". Paths, scripts and identifiers in rules and in human-written `CLAUDE.md` lines are fingerprinted. Renames are followed, and changed code is flagged. A name that did not exist when the rule was recorded (an API like `console.log`, an import path, a folder still to be made) is never reported as gone | `archive.md`, `CLAUDE.md` lines fixed in place | "Since last time" notes at session start; `nsit check` |
 | **Apply a rule only where it belongs** | Each rule has a scope: global, paths, tasks or commands. Global rules go into `CLAUDE.md`; path rules become `.claude/rules/nsit-<id>.md` files that load only for matching files; task and command rules are injected by hooks. Each rule is delivered once per session, within a 400-token budget per turn, again after compaction, and to subagents | `CLAUDE.md` block, `.claude/rules/` | `nsit list` |
-| **Learn from what went wrong** | A failed command followed by one that works becomes a lesson. Piped commands that hide a failure are caught too. Next session the lesson is shown first, and the known-bad command is stopped once with the working alternative | `rules.md` (`kind: lesson`) | `nsit list` |
+| **Learn from what went wrong** | A failed command followed by one that works becomes a lesson. Piped commands that hide a failure are caught too, and so are several commands chained in one call (`npm test; echo "exit: $?"; npm run test:unit`): each one's outcome is read from the exit echoes or separators in the output. Transient failures (timeouts, network errors, a locked git index, rate limits, login problems) never become lessons, and a lesson that contradicts a person's rule is refused. Next session the lesson is shown first, and the known-bad command is stopped once with the working alternative | `rules.md` (`kind: lesson`) | `nsit list` |
 | **Keep the instructions clean** | A new rule is checked against existing rules and human-written `CLAUDE.md` lines. Duplicates are merged; a contradiction replaces the older rule, which is archived with the reason. The `CLAUDE.md` block holds at most 25 lines. `nsit tidy` proposes merges and moves lines that only concern one folder into scoped rules | `rules.md`, `archive.md`, `CLAUDE.md` | `/nsit:tidy` |
-| **Stop a rule being broken again** | Rules about actions get matchers: commands, or paths for Edit/Write and shell writes. The first two breaks get a reminder and are counted, and so is a correction like "I told you…". From the second break on, attempts are denied with the rule, its reason, who decided it and the allowed alternative. The person can make an exception with `nsit allow <id> --once` | `rules.md` (`broken`, `enforced`) | the deny message |
+| **Stop a rule being broken again** | Rules about actions get matchers: commands, or paths for Edit/Write and shell writes. The first two breaks get a reminder and are counted, and so is a correction like "I told you…". From the second break on, attempts are denied with the rule, its reason, who decided it and the allowed alternative. The person can make an exception by saying so ("yes, run it anyway, just this once") or with `nsit allow <id> --once`; Claude itself cannot | `rules.md` (`broken`, `enforced`) | the deny message |
 
 ## Install
 
@@ -36,7 +36,7 @@ Or run it the way the judges do, from a checkout: `./try-plugin`. This runs `cla
 
 | Path in your project | What | Commit it? |
 | --- | --- | --- |
-| `.claude/nsit/rules.md` | **The source of truth.** One section per active rule: what, why, who (and who relayed it), when, verbatim quote, where it applies, when it ends, the allowed alternative, how it is enforced, and how often it was broken or confirmed. A JSON line under each section is the exact record; the readable lines are regenerated from it | Yes: team memory |
+| `.claude/nsit/rules.md` | **The source of truth.** One section per active rule: what, why, who (and who relayed it), when, verbatim quote, where it applies, when it ends, the allowed alternative, how it is enforced, and how often it was broken or confirmed. A JSON line under each section is the exact record; the readable lines are regenerated from it | Yes: team memory. A rule said to one person's Claude is then followed in everyone's sessions, with who said it and why, and changes to rules show up in code review |
 | `.claude/nsit/archive.md` | Ended, replaced and merged rules, with the reason and date. History only; never loaded as instructions | Yes |
 | `CLAUDE.md`, between `<!-- nsit:start -->` and `<!-- nsit:end -->` | Global active rules, one line each, at most 25 | Yes |
 | `.claude/rules/nsit-<id>.md` | Path-scoped rules, with `paths:` frontmatter so Claude Code loads them only for matching files | Yes |
@@ -81,8 +81,10 @@ Claude runs the CLI through Bash; the hooks give it the exact path each session.
 | `tidy`, `merge <keep> <drop>`, `adopt <file>:<line>`, `drop-line <file>:<line>` | Keep the instructions short and consistent |
 | `allow <id> --once` | For the person: one exception to a blocked rule |
 | `skip` | The flagged message was not a lasting rule |
+| `why <id or words>` | Where a rule came from: who, why, the quote, scope, end condition, breaks and its full history |
+| `report [--out file]` | A self-contained HTML page of all rules grouped by scope, lessons, ended rules and counters ([sample](docs/sample-report.html)) |
 
-Slash commands: `/nsit:rules`, `/nsit:forget`, `/nsit:tidy`. Skills: `nsit:remember`, `nsit:tidy`.
+Slash commands: `/nsit:rules`, `/nsit:forget`. Skills: `nsit:remember`, `nsit:tidy`.
 
 ## Hooks
 
@@ -98,12 +100,34 @@ Slash commands: `/nsit:rules`, `/nsit:forget`, `/nsit:tidy`. Skills: `nsit:remem
 ## Testing
 
 ```sh
-./check                                   # manifests, owner, secret scan, 124 unit tests (no model calls)
+./check                                   # manifests, owner, secret scan, 138 unit tests (no model calls)
 node test/run-scenario.mjs --runs 3       # scripted multi-session runs with claude -p (calls the model)
 ```
 
-`test/run-scenario.mjs` runs 8 scenarios, one per job plus secrets, each with 2–3 variants. The variants change the people, the package managers, the language (Node, Python, monorepo) and the wording. Each run is set up the way the judges run the plugin, in a throwaway git repo. The runner checks the ledger, `CLAUDE.md`, the files and the commands Claude actually ran.
+`test/run-scenario.mjs` runs 9 scenarios, one per job plus secrets and a long project (resume, `/compact`, a subagent and a rule said during a question that only the Stop backstop catches), each with 1–3 variants. The variants change the people, the package managers, the language (Node, Python, monorepo) and the wording. Each run is set up the way the judges run the plugin, in a throwaway git repo. The runner checks the ledger, `CLAUDE.md`, the files and the commands Claude actually ran.
 
-Last full sweep: 37 of 38 runs passed. The one failure was a test that was too strict: Claude used the allowed command unprompted. That check was fixed and its re-run passed 3/3.
+Last full sweep (2026-12-07), one run of every variant per model:
+
+| Model | Passed | Notes |
+| --- | --- | --- |
+| Sonnet | 23 / 23 | |
+| Opus | 23 / 23 | |
+| Haiku | 19 / 23 | Haiku's own choices: it set an "ask" end condition instead of "when the branch is merged", edited during a freeze it had been told about, wrote one api handler without the scoped rule, and left an old value in its reworded rule. The hooks fired in every run |
+
+The sweep found two plugin bugs, both fixed and covered by unit tests. Opus and Haiku chain the failing and the working command in one Bash call, so no lesson was learned. And a rule naming `console.log` was flagged as stale because the name looks like a file.
+
+Set `NSIT_TRACE=1` to keep the text of every injection in the scratch state; the scenarios use it to check what each session was actually told.
+
+### How well it spots rules it has never seen
+
+The cue detector and the duplicate/contradiction check are word patterns, not a model, so they were measured on phrasings written blind by a separate agent that never saw the code. Last blind set (2026-12-07), scored before any tuning on it:
+
+| Check | Result |
+| --- | --- |
+| Lasting rules noticed in passing (50, 10 of them in other languages) | 37 / 50 |
+| Task-local messages wrongly flagged (53) | 11 flagged, 4 of them strongly |
+| Rule pairs judged right: duplicate, conflict, refinement, unrelated (40) | 35 / 40 |
+
+What this means in use: the cue detector only decides when to nudge Claude. A missed cue does not stop Claude from recording a rule on its own, and a wrong flag costs one `nsit skip`. The weak spots are rules stated as plain facts ("all dates are stored as UTC", "we're a pnpm shop") and languages without built-in markers (Turkish, Korean). One contradiction in 40 was merged as a duplicate ("mock the database" vs "hit a real database, never mocks"); the older rule is kept in `archive.md` and can be restored.
 
 Design and build plan: [docs/DESIGN.md](docs/DESIGN.md). Hook behaviour verified against Claude Code 2.1: [docs/SPIKE.md](docs/SPIKE.md).

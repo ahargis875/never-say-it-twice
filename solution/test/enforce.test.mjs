@@ -37,7 +37,7 @@ test('ladder: two breaks are reminded and counted, the third is denied', async (
   assert.ok(denied(three));
   const reason = three.hookSpecificOutput.permissionDecisionReason;
   assert.match(reason, /Use `pnpm`, not `npm` — the lockfile is pnpm-lock.yaml \(decided by Normurod, \d{4}-\d{2}-\d{2}\)\. Instead: `pnpm install`/);
-  assert.match(reason, new RegExp(`nsit allow ${id} --once`));
+  assert.match(reason, /want it anyway/);
   assert.match(require_ledger(root), /\*\*enforced:\*\* block · \*\*broken:\*\* 2×/);
 });
 
@@ -92,4 +92,18 @@ test('a correction from the person counts as a break and can escalate', async ()
   assert.equal(rule(root, id).enforce.level, 'block');
   assert.ok(denied(await pre(root, 'Bash', { command: 'npm run build' })));
   assert.equal(ctxOf(await handle('UserPromptSubmit', { cwd: root, session_id: 's1', prompt: 'thanks, looks good' })), '');
+});
+
+test('the person can grant one exception in plain words', async () => {
+  const root = tempRepo();
+  const id = await addRule(root, { text: 'Use `pnpm`, not `npm`', scope: { global: true }, enforce: { level: 'block', commands: ['^npm\\b'] } });
+  const d = await pre(root, 'Bash', { command: 'npm run start' });
+  assert.ok(denied(d));
+  assert.match(d.hookSpecificOutput.permissionDecisionReason, /want it anyway/);
+  const ctx = ctxOf(await handle('UserPromptSubmit', { cwd: root, session_id: 's1', prompt: 'Yes, run npm run start anyway, just this once.' }));
+  assert.match(ctx, new RegExp(`exception to project rule ${id}`));
+  assert.equal(rule(root, id).broken, 0, 'an exception is not a correction');
+  assert.ok(!denied(await pre(root, 'Bash', { command: 'npm run start' })));
+  assert.ok(denied(await pre(root, 'Bash', { command: 'npm run start' })), 'only once');
+  assert.equal(ctxOf(await handle('UserPromptSubmit', { cwd: root, session_id: 's1', prompt: 'run the build anyway' })).includes('exception'), false, 'no rule named, no exception');
 });

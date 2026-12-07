@@ -26,7 +26,8 @@ test('compare: duplicates, conflicts, ambiguous and unrelated', () => {
   assert.equal(rel('Run the dev server on port 3000', 'Run the dev server on port 8080'), 'conflict');
   assert.equal(rel("Don't edit `src/legacy/`", 'You can edit `src/legacy/` now'), 'conflict');
   assert.equal(rel('Use `vitest`', 'Use `jest` for unit tests'), 'conflict');
-  assert.equal(rel('Write commit messages in English', 'Write commit messages in Uzbek'), 'related');
+  assert.equal(rel('Write commit messages in English', 'Write commit messages in Uzbek'), 'conflict', 'languages are values of one kind');
+  assert.equal(rel('Commit messages use the present tense', 'Commit messages start with a ticket id'), 'related');
   assert.equal(rel('Use `vitest`', 'Use `eslint`'), null);
   assert.equal(rel('Use `pnpm`', 'Use `npm run lint` before committing'), 'related', 'a line with more to say is not replaced');
   assert.equal(rel('Use `pnpm`', 'Use `npm run lint`'), 'related');
@@ -70,8 +71,8 @@ test('add: a lesson never overrides a person\'s rule', async () => {
 
 test('add: an ambiguous match is added and reported with the commands to settle it', async () => {
   const root = tempRepo();
-  const a = idOf((await cli(root, ['add'], { text: 'Write commit messages in English' })).out);
-  const res = await cli(root, ['add'], { text: 'Write commit messages in Uzbek' });
+  const a = idOf((await cli(root, ['add'], { text: 'Commit messages use the present tense' })).out);
+  const res = await cli(root, ['add'], { text: 'Commit messages start with a ticket id' });
   assert.match(res.out, new RegExp(`similar: ${a} .*nsit merge r-[0-9a-f]+ ${a}`));
   assert.equal(activeRules(load(root)).length, 2);
 });
@@ -126,8 +127,8 @@ test('tidy: reports duplicates, contradicting lines and folder-only lines; merge
 
 test('merge keeps one rule and archives the other', async () => {
   const root = tempRepo();
-  const a = idOf((await cli(root, ['add'], { text: 'Write commit messages in English' })).out);
-  const b = idOf((await cli(root, ['add'], { text: 'Write commit messages in Uzbek' })).out.split('\n')[0]);
+  const a = idOf((await cli(root, ['add'], { text: 'Commit messages use the present tense' })).out);
+  const b = idOf((await cli(root, ['add'], { text: 'Commit messages start with a ticket id' })).out.split('\n')[0]);
   const m = await cli(root, ['merge', b, a]);
   assert.match(m.out, new RegExp(`Kept ${b}.*${a} .*archived`));
   assert.equal(findRule(load(root), a).superseded_by, b);
@@ -147,4 +148,12 @@ test('budget: CLAUDE.md block keeps at most 25 lines of rules, enforced ones fir
   assert.match(ruleLines.at(-1), /7 more global rule\(s\) over the 25-line budget/);
   assert.ok(ruleLines.every((l) => l.length <= 160 || l.includes('more global rule')));
   assert.match((await cli(root, ['tidy'])).out, /31 global rules exceed the 25-line CLAUDE.md budget/);
+});
+
+test('add: a related rule is replaced when the person says the old way changed', async () => {
+  const root = tempRepo();
+  const a = idOf((await cli(root, ['add'], { text: 'Commit messages use the present tense' })).out);
+  const res = await cli(root, ['add'], { text: 'Commit messages start with a ticket id', quote: 'actually we switched: commit messages start with the ticket id now' });
+  assert.match(res.out, new RegExp(`replaces ${a}`));
+  assert.equal(findRule(load(root), a).status, 'superseded');
 });

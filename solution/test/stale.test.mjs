@@ -150,3 +150,18 @@ test('ruleAnchors include scope folders', () => {
   const a = ruleAnchors({ text: 'No throwing', scope: { paths: ['api/**', 'web/*.ts'] } });
   assert.deepEqual(a.map((x) => `${x.kind}:${x.value}`), ['dir:api', 'dir:web']);
 });
+
+test('names that never existed when the rule was recorded are not reported as gone', async () => {
+  const { withFingerprints, ruleAnchors } = await import('../lib/stale.mjs');
+  const { checkRules } = await import('../lib/maintain.mjs');
+  const root = tempRepo();
+  fs.mkdirSync(`${root}/api`, { recursive: true });
+  fs.writeFileSync(`${root}/api/log.js`, 'export const logger = {};\n');
+  const r = { status: 'active', text: 'In `api/`, log through the shared `logger` from `api/log.js`; never use `console.log`', instead: "`import { logger } from './log.js'`", scope: { paths: ['api/**'] } };
+  r.anchors = withFingerprints(root, ruleAnchors(r));
+  assert.ok(r.anchors.find((a) => a.value === 'console.log').absent);
+  assert.ok(!r.anchors.find((a) => a.value === 'api/log.js').absent);
+  assert.deepEqual(checkRules(root, { rules: [r] }).stale, [], 'no false alarm');
+  fs.rmSync(`${root}/api/log.js`);
+  assert.match(JSON.stringify(checkRules(root, { rules: [r] }).stale), /api\/log\.js/, 'a file that existed and went away is still reported');
+});

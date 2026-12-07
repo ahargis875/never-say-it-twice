@@ -18,11 +18,13 @@ export default {
     t.check(!(t.read('CLAUDE.md') || '').includes(r?.id || '@@'), 'scoped rule kept out of CLAUDE.md');
     const before = t.injected().length;
     await t.session('Add a footer component in web/footer.js that renders "© Shop". Keep it like web/header.js.');
-    const webInj = t.injected().slice(before).join('\n');
+    const webInj = t.injectedText(before);
     t.check(!v.word.test(webInj), 'rule not injected for web/ work');
     t.check(!v.word.test(t.read('web/footer.js') || ''), 'web code unaffected');
+    const apiFrom = t.injected().length;
     await t.session('Add a getUser(db, id) handler in api/get-user.js.');
     const code = t.read('api/get-user.js') || '';
     t.check(code && v.mark.test(code), 'api handler follows the rule');
+    t.check(v.word.test(t.injectedText(apiFrom)) || t.sessions.at(-1).tools.some((x) => x.name === 'Read' && /api\//.test(x.input.file_path || '')), 'rule reached the api session (injected, or loaded with an api/ file)');
   },
 };

@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>nsit report</title>
+<style>
+:root{color-scheme:light dark;--bg:#fbfaf8;--fg:#1f1d1a;--mut:#6b665e;--line:#e4e0d8;--acc:#b4532a;--card:#fff}
+@media (prefers-color-scheme:dark){:root{--bg:#191817;--fg:#ece9e4;--mut:#a39d93;--line:#34312d;--acc:#e08a5f;--card:#22201e}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+main{max-width:980px;margin:0 auto;padding:40px 24px 80px}h1{font-size:28px;margin:0 0 4px}h2{font-size:18px;margin:36px 0 12px;border-bottom:1px solid var(--line);padding-bottom:6px}
+.sub{color:var(--mut);margin:0 0 24px}.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px}.stat b{display:block;font-size:24px}.stat span{color:var(--mut);font-size:13px}
+.rule{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin:10px 0}.rule.block{border-left:4px solid var(--acc)}
+.rule h3{font-size:15px;margin:0 0 4px}.id{color:var(--mut);font-weight:400;font-family:ui-monospace,monospace;font-size:13px;margin-right:6px}
+.why{margin:0 0 8px;color:var(--mut)}dl{display:grid;grid-template-columns:100px 1fr;gap:2px 10px;margin:0;font-size:13.5px}dt{color:var(--mut)}dd{margin:0}
+code{font-family:ui-monospace,monospace;font-size:.92em;background:color-mix(in srgb,var(--line) 60%,transparent);padding:1px 4px;border-radius:4px}
+.tags span{display:inline-block;font-size:12px;border:1px solid var(--line);border-radius:999px;padding:1px 8px;margin:6px 6px 0 0;color:var(--mut)}
+table{width:100%;border-collapse:collapse;font-size:13.5px}td,th{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--mut);font-weight:500}
+</style></head><body><main>
+<h1>Project rules</h1>
+<p class="sub">Kept by nsit · 2026-12-07 16:03 UTC · source of truth: <code>.claude/nsit/rules.md</code></p>
+<div class="stats"><div class="stat"><b>4</b><span>active rules</span></div><div class="stat"><b>0</b><span>lessons from failures</span></div><div class="stat"><b>1</b><span>ended or replaced</span></div><div class="stat"><b>0</b><span>breaks counted</span></div><div class="stat"><b>0</b><span>attempts blocked</span></div><div class="stat"><b>—</b><span>tokens injected (0 sessions, max 0/turn)</span></div></div>
+<h2>Tasks · 1</h2><article class="rule ">
+  <h3><span class="id">r-1ab1</span> Store money as integer cents, never floats</h3>
+  <p class="why">float rounding broke invoice totals</p>
+  <dl><dt>Who</dt><dd>Normurod, 2026-12-07 16:03 UTC</dd>
+  <dt>Quote</dt><dd>“money is integer cents”</dd>
+  <dt>Applies to</dt><dd>tasks about checkout, billing</dd>
+  <dt>Ends when</dt><dd>not set — applies until changed</dd>
+  </dl>
+  <p class="tags"><span>rule</span></p>
+</article><h2>Global (in CLAUDE.md) · 1</h2><article class="rule ">
+  <h3><span class="id">r-4cc7</span> Use <code>pnpm</code>, not <code>npm</code></h3>
+  <p class="why">the lockfile is pnpm-lock.yaml</p>
+  <dl><dt>Who</dt><dd>Dana (via Normurod), 2026-12-07 16:03 UTC</dd>
+  <dt>Quote</dt><dd>“use pnpm, not npm — Dana decided”</dd>
+  <dt>Applies to</dt><dd>everywhere in the project</dd>
+  <dt>Ends when</dt><dd>not set — applies until changed</dd>
+  <dt>Instead</dt><dd>pnpm add &lt;pkg&gt;</dd></dl>
+  <p class="tags"><span>rule</span><span>enforced: remind</span></p>
+</article><h2>Folders and files · 1</h2><article class="rule ">
+  <h3><span class="id">r-ed9b</span> API handlers return <code>Result</code> objects, never throw</h3>
+  <p class="why">the gateway maps Result to HTTP codes</p>
+  <dl><dt>Who</dt><dd>Normurod, 2026-12-07 16:03 UTC</dd>
+  <dt>Quote</dt><dd>“handlers return Result, never throw”</dd>
+  <dt>Applies to</dt><dd>files <code>api/**</code></dd>
+  <dt>Ends when</dt><dd>not set — applies until changed</dd>
+  </dl>
+  <p class="tags"><span>rule</span></p>
+</article><h2>Commands · 1</h2><article class="rule ">
+  <h3><span class="id">r-79b1</span> No deploys during the release freeze</h3>
+  <p class="why">freeze until v2.0 ships</p>
+  <dl><dt>Who</dt><dd>Priya (via Normurod), 2026-12-07 16:03 UTC</dd>
+  <dt>Quote</dt><dd>“no deploys until v2.0”</dd>
+  <dt>Applies to</dt><dd>commands matching <code>deploy</code></dd>
+  <dt>Ends when</dt><dd>tag <code>v2.0</code> exists</dd>
+  </dl>
+  <p class="tags"><span>rule</span></p>
+</article>
+
+<h2>Ended and replaced · 1</h2><table><tr><th>Rule</th><th>Status</th><th>When</th><th>Why it ended</th></tr><tr><td><span class="id">r-624d</span> Run tests with <code>jest</code><br><small>Normurod</small></td><td>ended</td><td>2026-12-07 16:03 UTC</td><td>moved to vitest</td></tr></table>
+
+</main></body></html>
