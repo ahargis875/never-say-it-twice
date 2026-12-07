@@ -26,9 +26,10 @@ A Claude Code plugin that keeps one small, readable ledger of project rules. For
 ## Install
 
 ```sh
-/plugin marketplace add ahargis875/never-say-it-twice
-/plugin install nsit@nsit-marketplace
+/plugin install nsit --marketplace ahargis875/never-say-it-twice
 ```
+
+From a terminal: `claude plugin install nsit --marketplace ahargis875/never-say-it-twice`. The two-step form also works: `/plugin marketplace add ahargis875/never-say-it-twice`, then `/plugin install nsit@nsit-marketplace`.
 
 Or run it the way the judges do, from a checkout: `./try-plugin`. This runs `claude --plugin-dir solution --setting-sources project,local` with auto memory off.
 
