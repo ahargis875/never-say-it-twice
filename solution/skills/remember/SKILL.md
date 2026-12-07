@@ -24,6 +24,7 @@ Do not record one-off task instructions ("don't change the README in this commit
 | `until` | When it stops applying, as a checkable condition (below). Omit for permanent rules. "For now", "today", "this PR", "until X lands" always need one. |
 | `instead` | The allowed alternative, as an exact command or action ("`pnpm add <pkg>`"). Write it whenever the rule forbids something. |
 | `kind` | `rule` (default), `constraint` (temporary freeze or limit), or `lesson` (learned from a failure). |
+| `supersedes` | Optional: id(s) of rules the person said this one replaces. |
 | `enforce` | For rules about actions: `{"commands": ["regex"]}` or `{"paths": ["glob"]}` matching what must not happen. |
 
 End conditions (`until`, one object or a list meaning any-of):
@@ -39,7 +40,7 @@ node "<plugin>/bin/nsit" add <<'JSON'
 JSON
 ```
 
-If it answers `not saved`, fix the listed fields and run it again. If it answers `Already recorded`, that is fine. Then tell the person in one line what you recorded (id, rule, scope, end condition) and continue the task, following the new rule.
+If it answers `not saved`, fix the listed fields and run it again. If it answers `Already recorded`, that is fine. If it answers `replaces …`, the new rule took the place of an older rule or a `CLAUDE.md` line that said otherwise: tell the person in one line what was replaced (who said it, when). If it answers `similar: …`, ask the person whether the new rule replaces the old one; the output gives the command for each answer. If the person explicitly says the new rule replaces a specific rule, add `"supersedes": "<id>"`. Then tell the person in one line what you recorded (id, rule, scope, end condition) and continue the task, following the new rule.
 
 ## Examples
 

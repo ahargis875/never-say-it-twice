@@ -30,14 +30,26 @@ export function ruleLine(r) {
   return `- ${clip(`${r.text}${why}${until}`, MAX_LINE - tail.length - 2)}${tail}`;
 }
 
-export function claudeBlock(rules) {
+// Which global rules get a line when there are more than fit: enforced and
+// often-confirmed ones first, then the newest. Order shown stays by time.
+export function blockRules(rules) {
   const global = rules.filter((r) => r.status === 'active' && r.scope?.global);
-  if (!global.length) return '';
+  if (global.length <= MAX_BLOCK_RULES) return { shown: global, hidden: [] };
+  const weight = (r) => (r.enforce?.level === 'block' ? 1000 : 0) + (r.broken || 0) * 100 + (r.confirmed || 1) * 10;
+  const ranked = [...global].sort((x, y) => weight(y) - weight(x) || String(y.said_at).localeCompare(String(x.said_at)));
+  const keep = new Set(ranked.slice(0, MAX_BLOCK_RULES - 1).map((r) => r.id));
+  return { shown: global.filter((r) => keep.has(r.id)), hidden: global.filter((r) => !keep.has(r.id)) };
+}
+
+export function claudeBlock(rules) {
+  const { shown, hidden } = blockRules(rules);
+  if (!shown.length) return '';
   return [
     START,
     '## Project rules (kept by nsit)',
     'Why, who and when for each: `.claude/nsit/rules.md`.',
-    ...global.map(ruleLine),
+    ...shown.map(ruleLine),
+    ...(hidden.length ? [`- ${hidden.length} more global rule(s) over the ${MAX_BLOCK_RULES}-line budget: ${hidden.map((r) => r.id).join(', ')} (\`nsit show <id>\`; \`nsit tidy\` to merge or scope them)`] : []),
     END,
   ].join('\n');
 }
@@ -86,7 +98,8 @@ export function pathRuleFiles(rules) {
 }
 
 export function writeViews(root, ledger) {
-  const rules = activeRules(ledger);
+  // Same order as the ledger file, whatever order rules were added in.
+  const rules = [...activeRules(ledger)].sort((a, b) => String(a.said_at).localeCompare(String(b.said_at)) || a.id.localeCompare(b.id));
   // CLAUDE.md block.
   const cm = claudeMdPath(root);
   const before = fs.existsSync(cm) ? fs.readFileSync(cm, 'utf8') : '';

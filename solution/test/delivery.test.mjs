@@ -82,7 +82,8 @@ test('subagents get the scoped rules the session is following', async () => {
 
 test('injection stays within the per-turn budget and is tallied', async () => {
   const root = tempRepo();
-  for (let i = 0; i < 30; i++) await addRule(root, { text: `Checkout rule number ${i} with some extra words to make it longer`, scope: { tasks: ['checkout'] } });
+  const W = 'alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa quebec romeo sierra tango uniform victor whiskey xray yankee zulu amber cobalt indigo scarlet'.split(' ');
+  for (let i = 0; i < 30; i++) await addRule(root, { text: `Checkout rule number ${W[i]} ${W[(i * 7) % 30]}zz with some extra words to make it longer`, scope: { tasks: ['checkout'] } });
   const t = text(await handle('UserPromptSubmit', { cwd: root, session_id: 's1', prompt: 'checkout work' }));
   assert.ok(t.length / 4 <= 420, `injected ~${Math.ceil(t.length / 4)} tokens`);
   assert.match(t, /\+\d+ more: r-/);
