@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { renames, trackedAndUntracked, grepWord } from './git.mjs';
+import { renames, trackedAndUntracked, grepWord, grepWords } from './git.mjs';
 
 const TOOLS = new Set(['npm', 'pnpm', 'yarn', 'bun', 'npx', 'node', 'deno', 'git', 'make', 'python', 'python3', 'pip', 'uv', 'poetry', 'go', 'cargo', 'docker', 'kubectl', 'bash', 'sh', 'zsh', 'true', 'false', 'null', 'undefined', 'main', 'master', 'README', 'TODO', 'JSON', 'YAML', 'HTML', 'CSS', 'API', 'URL', 'UTC', 'ESLint', 'TypeScript', 'JavaScript', 'GitHub', 'CLAUDE']);
 const PM_BUILTINS = new Set(['install', 'i', 'ci', 'add', 'remove', 'rm', 'uninstall', 'un', 'update', 'up', 'upgrade', 'exec', 'dlx', 'x', 'init', 'create', 'publish', 'pack', 'link', 'unlink', 'audit', 'outdated', 'list', 'ls', 'why', 'version', 'login', 'logout', 'config', 'cache', 'help', 'prune', 'dedupe', 'store', 'workspace', 'workspaces', 'import', 'patch', 'env', 'setup', 'root', 'bin', 'info', 'view', 'search', 'whoami', 'fund', 'doctor', 'rebuild', 'set', 'get']);
@@ -54,7 +54,11 @@ export function commandRefs(text) {
 }
 
 const isUrl = (s) => /^[a-z]+:\/\//i.test(s);
-const looksPath = (s) => !isUrl(s) && !/\s/.test(s) && (/\//.test(s) || /^[\w.-]+\.[a-z][a-z0-9]{0,4}$/i.test(s)) && !/^[.\d]+$/.test(s) && !/^@[\w-]+\/[\w-]+$/.test(s);
+// A bare name with a dot is a file only with a common file extension:
+// `identifier.id`, `block.phis` and `console.log` are code, not files.
+const FILE_EXT = /\.(m?[jt]sx?|c[jt]s|json5?|jsonc|md|mdx|ya?ml|toml|ini|cfg|conf|env|lock|txt|csv|sql|xml|html?|css|s[ac]ss|less|vue|svelte|py|pyi|rb|go|rs|java|kt|kts|swift|c|h|cc|cpp|hpp|cs|php|sh|bash|zsh|ps1|gradle|properties|dart|lua|ex|exs|erl|scala|clj|tf|tfvars|proto|graphql|gql|ipynb|dockerfile|mk|bazel|bzl|nix|plist|pem|cjs|mjs)$/i;
+const looksPath = (s) => !isUrl(s) && !/\s/.test(s) && !/^\/[\w-]+$/.test(s) // `/compiler-verify` is a slash command
+  && (/\//.test(s) || (/^[\w.-]+\.[a-z][a-z0-9]{0,9}$/i.test(s) && FILE_EXT.test(s))) && !/^[.\d]+$/.test(s) && !/^@[\w-]+\/[\w-]+$/.test(s);
 const looksIdent = (s) => /^[A-Za-z_$][\w$]{2,}(\(\))?$/.test(s) && !TOOLS.has(s.replace(/\(\)$/, '')) && (/\(\)$/.test(s) || /[a-z][A-Z]/.test(s) || /_/.test(s));
 
 // Anchors named in free text. Bare (unbackticked) text contributes only
@@ -98,8 +102,8 @@ export function ruleAnchors(rule) {
 }
 
 // Fingerprint of the code an identifier names: its definition block.
-export function identFingerprint(root, ident) {
-  const hits = grepWord(root, ident);
+export function identFingerprint(root, ident, known) {
+  const hits = known || grepWord(root, ident);
   if (!hits.length) return { found: false };
   const def = new RegExp(`(?:\\b(?:function|class|def|const|let|var|func|fn|type|interface|struct|enum|trait)\\s+\\*?${ident}\\b)|(?:\\b${ident}\\s*[:=]\\s*(?:async\\s*)?(?:function|\\(|[A-Za-z_$]+\\s*=>))`);
   const hit = hits.find((h) => def.test(h.split(':').slice(2).join(':')));
@@ -118,6 +122,14 @@ export function identFingerprint(root, ident) {
     break;
   }
   return { found: true, fp: sha(block.map((l) => l.trim()).filter(Boolean).join('\n')), where: `${file}:${lineNo}` };
+}
+
+// Search all identifiers at once before checking them one by one.
+export function prefetchIdents(root, anchors, ctx) {
+  const words = anchors.filter((a) => a.kind === 'ident').map((a) => a.value);
+  if (!words.length) return;
+  const m = grepWords(root, words);
+  if (m) ctx.grep = new Map([...(ctx.grep || []), ...m]);
 }
 
 // Current fingerprint for an anchor (for scripts: the script's command).
@@ -150,6 +162,7 @@ export function withFingerprints(root, anchors) {
 }
 
 function renameFor(root, value, kind, ctx) {
+  // git reports renames with repo-wide paths from any folder: one scan per run.
   const map = ctx.renames || (ctx.renames = renames(root, ctx.since));
   if (map.has(value)) return { to: map.get(value).to, sha: map.get(value).sha };
   if (kind === 'dir') {
@@ -163,7 +176,9 @@ function renameFor(root, value, kind, ctx) {
   // Working-tree move without git history: a unique file with the same name
   // elsewhere, or the same stem next to it.
   if (kind === 'path') {
-    const files = ctx.files || (ctx.files = trackedAndUntracked(root).filter((f) => fs.existsSync(path.join(root, f))));
+    ctx.filesBy = ctx.filesBy || new Map();
+    if (!ctx.filesBy.has(root)) ctx.filesBy.set(root, trackedAndUntracked(root).filter((f) => fs.existsSync(path.join(root, f))));
+    const files = ctx.filesBy.get(root);
     const base = path.posix.basename(value);
     const dir = path.posix.dirname(value);
     const stem = base.replace(/\.[^.]+$/, '');
@@ -172,6 +187,14 @@ function renameFor(root, value, kind, ctx) {
     if (c.length === 1) return { to: c[0], sha: 'working tree', guessed: true };
   }
   return null;
+}
+
+function existsAsSuffix(root, value, ctx) {
+  ctx.filesBy = ctx.filesBy || new Map();
+  if (!ctx.filesBy.has(root)) ctx.filesBy.set(root, trackedAndUntracked(root).filter((f) => fs.existsSync(path.join(root, f))));
+  const v = value.replace(/^\.?\//, '').replace(/\/$/, '');
+  if (!v.includes('/') && !/\.[a-z0-9]+$/i.test(v)) return false; // a lone word says too little
+  return ctx.filesBy.get(root).some((f) => f === v || f.endsWith(`/${v}`) || f.startsWith(`${v}/`) || f.includes(`/${v}/`));
 }
 
 function scriptCandidate(name, scripts) {
@@ -190,6 +213,9 @@ export function checkAnchor(root, a, ctx = {}) {
       if (fs.existsSync(path.join(root, a.value))) return null;
       const r = renameFor(root, a.value, a.kind, ctx);
       if (r) return { problem: 'renamed', to: r.to, sha: r.sha, guessed: !!r.guessed, detail: `\`${a.value}\` moved to \`${r.to}\`${r.sha && r.sha !== 'working tree' ? ` (${r.sha})` : ''}` };
+      // Written relative to some sub-package (`src/HIR` meaning
+      // compiler/packages/x/src/HIR): it exists if a tracked path ends with it.
+      if (existsAsSuffix(root, a.value, ctx)) return null;
       return { problem: 'missing', detail: `\`${a.value}\` no longer exists` };
     }
     case 'script': {
@@ -209,7 +235,10 @@ export function checkAnchor(root, a, ctx = {}) {
       return { problem: 'missing', detail: `Makefile has no \`${a.value}\` target` };
     }
     case 'ident': {
-      const f = identFingerprint(root, a.value);
+      ctx.idents = ctx.idents || new Map();
+      const key = `${root}\0${a.value}`;
+      if (!ctx.idents.has(key)) ctx.idents.set(key, identFingerprint(root, a.value, ctx.grep?.get(a.value)));
+      const f = ctx.idents.get(key);
       if (!f.found) return { problem: 'missing', detail: `\`${a.value}\` is no longer in the code` };
       if (a.fp && f.fp && f.fp !== a.fp) return { problem: 'changed', detail: `the code of \`${a.value}\` (${f.where}) changed since the rule was recorded` };
       return null;

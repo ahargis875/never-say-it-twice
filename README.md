@@ -117,6 +117,15 @@ Last full sweep (2026-12-07), one run of every variant per model:
 
 The sweep found two plugin bugs, both fixed and covered by unit tests. Opus and Haiku chain the failing and the working command in one Bash call, so no lesson was learned. And a rule naming `console.log` was flagged as stale because the name looks like a file.
 
+### On a large real project
+
+Tested on a clone of `facebook/react` (7,303 files, 21,842 commits, with its own `CLAUDE.md` files), with seven rules in place:
+- Prompt and tool hooks take 60–75 ms each.
+- Session start takes about 1.4 s the first time and about 0.4 s after that, well inside its 15 s limit.
+- Checks are cached per run, and an unchanged `CLAUDE.md` scan is reused. A 6 s budget stops the checks in time on even larger repos; they finish at the next session.
+- The first version took 18–29 s here, so the hook would have been killed. It also flagged 23 lines of React's `compiler/CLAUDE.md` as out of date, all of them wrongly. It now flags none, and a real rename is still fixed in both the rule and the `CLAUDE.md` line.
+- Three real `claude -p` sessions ran there with no hook errors: a rule said in passing was recorded with who and why, followed in the scheduler package, and left out of react-dom work.
+
 Set `NSIT_TRACE=1` to keep the text of every injection in the scratch state; the scenarios use it to check what each session was actually told.
 
 ### How well it spots rules it has never seen

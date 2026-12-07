@@ -40,8 +40,13 @@ export function commitsSince(root, since, ref = 'HEAD', limit = 500) {
 }
 
 // Renames recorded in history: Map old -> {to, sha}, chains followed.
+// Only the last RENAME_DEPTH commits are searched: filtering by rename over
+// the whole history takes seconds on a large repo.
+const RENAME_DEPTH = 300;
 export function renames(root, since) {
-  const args = ['log', '--diff-filter=R', '-M', '--name-status', '--format=@%h', '--max-count=500'];
+  const args = ['log', '--diff-filter=R', '-M', '--name-status', '--format=@%h'];
+  const ids = (git(root, ['rev-list', `--max-count=${RENAME_DEPTH + 1}`, 'HEAD']) || '').split('\n').filter(Boolean);
+  if (ids.length > RENAME_DEPTH) args.push(`${ids[ids.length - 1]}..HEAD`);
   if (since) args.push(`--since=${since}`);
   const out = git(root, args) || '';
   const map = new Map();
@@ -72,6 +77,24 @@ export function trackedAndUntracked(root) {
   const t = (git(root, ['ls-files']) || '').split('\n').filter(Boolean);
   const u = (git(root, ['ls-files', '--others', '--exclude-standard']) || '').split('\n').filter(Boolean);
   return [...new Set([...t, ...u])];
+}
+
+const GREP_EXCLUDE = ['--', '.', ':(exclude).claude/nsit', ':(exclude).claude/rules', ':(glob,exclude)**/CLAUDE.md', ':(glob,exclude)**/CLAUDE.local.md', ':(exclude).worklog'];
+
+// Several words in one search: Map word -> hit lines ("file:line:text").
+export function grepWords(root, words) {
+  const list = [...new Set(words)].filter((w) => /^[\w$]+$/.test(w));
+  const map = new Map(list.map((w) => [w, []]));
+  if (!list.length) return map;
+  const out = git(root, ['grep', '-n', '-w', '-I', '--untracked', ...list.flatMap((w) => ['-e', w]), ...GREP_EXCLUDE]);
+  if (out == null) return null; // failed or timed out: callers search one by one
+  const res = list.map((w) => [w, new RegExp(`(^|[^\\w$])${w.replace(/\$/g, '\\$')}($|[^\\w$])`)]);
+  for (const line of out.split('\n')) {
+    if (!line) continue;
+    const text = line.split(':').slice(2).join(':');
+    for (const [w, re] of res) if (re.test(text)) map.get(w).push(line);
+  }
+  return map;
 }
 
 export function grepWord(root, word) {

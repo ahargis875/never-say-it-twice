@@ -159,9 +159,46 @@ test('names that never existed when the rule was recorded are not reported as go
   fs.writeFileSync(`${root}/api/log.js`, 'export const logger = {};\n');
   const r = { status: 'active', text: 'In `api/`, log through the shared `logger` from `api/log.js`; never use `console.log`', instead: "`import { logger } from './log.js'`", scope: { paths: ['api/**'] } };
   r.anchors = withFingerprints(root, ruleAnchors(r));
-  assert.ok(r.anchors.find((a) => a.value === 'console.log').absent);
+  const cl = r.anchors.find((a) => a.value === 'console.log');
+  assert.ok(!cl || cl.absent, 'console.log is not tracked as a file');
   assert.ok(!r.anchors.find((a) => a.value === 'api/log.js').absent);
   assert.deepEqual(checkRules(root, { rules: [r] }).stale, [], 'no false alarm');
   fs.rmSync(`${root}/api/log.js`);
   assert.match(JSON.stringify(checkRules(root, { rules: [r] }).stale), /api\/log\.js/, 'a file that existed and went away is still reported');
+});
+
+test('an unchanged CLAUDE.md scan is reused, and the cache holds no secrets', async () => {
+  const { scanClaudeMd } = await import('../lib/maintain.mjs');
+  const FAKE_SECRETS = ['ghp_' + 'Ab3dE6gH9jK2mN5pQ8sT1vW4yZ7bC0eF3hJ6'];
+  const { stateDir } = await import('../lib/paths.mjs');
+  const root = tempRepo();
+  write(root, 'CLAUDE.md', `# Notes\n- Config lives in \`config/app.yml\`\n- token ${FAKE_SECRETS[0]}\n`);
+  commitAll(root, 'init');
+  const first = scanClaudeMd(root);
+  assert.match(JSON.stringify(first.stale), /config\/app\.yml/);
+  const cache = fs.readFileSync(path.join(stateDir(root), 'claude-md-scan.json'), 'utf8');
+  assert.ok(!cache.includes(FAKE_SECRETS[0]), 'secret scrubbed from the cache');
+  assert.deepEqual(scanClaudeMd(root).stale, first.stale, 'reused');
+  write(root, 'config/app.yml', 'x: 1\n');
+  assert.deepEqual(scanClaudeMd(root).stale, [], 'a change in the tree triggers a fresh scan');
+});
+
+test('nested CLAUDE.md: sub-package paths, its own package.json scripts, code names and slash commands are not stale', async () => {
+  const { scanClaudeMd } = await import('../lib/maintain.mjs');
+  const root = tempRepo();
+  write(root, 'package.json', '{"scripts":{"test":"jest"}}');
+  write(root, 'compiler/package.json', '{"scripts":{"snap":"node snap.js"}}');
+  write(root, 'compiler/packages/plugin/src/HIR/index.ts', 'export {};\n');
+  write(root, 'compiler/CLAUDE.md', [
+    '- `src/HIR/` holds the IR types',
+    '- run `yarn snap -p <pattern>`',
+    '- `identifier.id` is unique; phis live at `block.phis`',
+    '- Run `/compiler-verify` before committing',
+    '- `src/Gone/` was removed',
+    '- from the repo root: `yarn test`',
+  ].join('\n') + '\n');
+  commitAll(root, 'init');
+  const stale = JSON.stringify(scanClaudeMd(root).stale);
+  for (const fp of ['src/HIR', 'snap', 'identifier.id', 'block.phis', 'compiler-verify', '`test`']) assert.ok(!stale.includes(fp), `${fp} wrongly flagged: ${stale}`);
+  assert.match(stale, /src\/Gone/, 'a path that really is gone is still reported');
 });
