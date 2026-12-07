@@ -1,0 +1,10 @@
+#!/usr/bin/env node
+// Launcher: works whether Node treats this file as CommonJS or ESM.
+import('../lib/cli.mjs')
+  .then((m) => m.main(process.argv.slice(2)))
+  .then((code) => { process.exitCode = code || 0; })
+  .catch((err) => {
+    const hook = process.argv[2] === 'hook';
+    if (!hook) process.stderr.write(`nsit: ${err && err.message ? err.message : err}\n`);
+    process.exitCode = hook ? 0 : 1;
+  });
