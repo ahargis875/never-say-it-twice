@@ -115,6 +115,8 @@ Last full sweep (2026-12-07), one run of every variant per model:
 | Opus | 23 / 23 | |
 | Haiku | 19 / 23 | Haiku's own choices: it set an "ask" end condition instead of "when the branch is merged", edited during a freeze it had been told about, wrote one api handler without the scoped rule, and left an old value in its reworded rule. The hooks fired in every run |
 
+Sonnet, every variant 3 times, as the judges replay each moment (2026-12-08): **68 / 69**. The one failure was a test that was too strict. In that run, the replaced Node 20 rule was archived correctly, but the new rule's reason said "upgraded from Node 20 to Node 22", and the check rejected any mention of 20. The check now rejects only a line that states the old value alone, and supersede then passed 9 / 9.
+
 The sweep found two plugin bugs, both fixed and covered by unit tests. Opus and Haiku chain the failing and the working command in one Bash call, so no lesson was learned. And a rule naming `console.log` was flagged as stale because the name looks like a file.
 
 ### On a large real project

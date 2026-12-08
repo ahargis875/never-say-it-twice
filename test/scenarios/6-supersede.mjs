@@ -17,7 +17,10 @@ export default {
     const md = t.read('CLAUDE.md') || '';
     const live = t.active().filter((r) => v.now.test(r.text) || v.old.test(r.text));
     t.check(live.length === 1 && v.now.test(live[0].text), `one active rule, the new one (got ${live.map((r) => r.text).join(' | ')})`);
-    t.check(v.now.test(md) && !v.old.test(md), 'CLAUDE.md says only the new value');
+    // A line may name the old value as history ("upgraded from Node 20 to
+    // Node 22"), but none may state it alone.
+    const stale = md.split('\n').filter((l) => v.old.test(l) && !v.now.test(l));
+    t.check(v.now.test(md) && !stale.length, `CLAUDE.md says only the new value${stale.length ? ` (old value still in: ${stale.join(' | ')})` : ''}`);
     const replaced = t.rules().find((r) => r.status === 'superseded' && v.old.test(r.text));
     t.check(replaced && replaced.end_reason, 'old one archived with the reason');
   },
