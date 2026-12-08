@@ -82,6 +82,7 @@ Claude runs the CLI through Bash; the hooks give it the exact path each session.
 | `tidy`, `merge <keep> <drop>`, `adopt <file>:<line>`, `drop-line <file>:<line>` | Keep the instructions short and consistent |
 | `allow <id> --once` | For the person: one exception to a blocked rule |
 | `skip` | The flagged message was not a lasting rule |
+| `unused` | Scoped rules that have not applied for 20 sessions and 30 days: candidates to retire. Session start asks the person about them too; nothing is retired without their say |
 | `why <id or words>` | Where a rule came from: who, why, the quote, scope, end condition, breaks and its full history |
 | `report [--out file]` | A self-contained HTML page of all rules grouped by scope, lessons, ended rules and counters ([sample](docs/sample-report.html)) |
 
@@ -101,7 +102,7 @@ Slash commands: `/nsit:rules`, `/nsit:forget`. Skills: `nsit:remember`, `nsit:ti
 ## Testing
 
 ```sh
-./check                                   # manifests, owner, secret scan, 138 unit tests (no model calls)
+./check                                   # manifests, owner, secret scan, 142 unit tests, plugin validation, README and work log (no model calls)
 node test/run-scenario.mjs --runs 3       # scripted multi-session runs with claude -p (calls the model)
 ```
 
@@ -121,6 +122,8 @@ The sweep found two plugin bugs, both fixed and covered by unit tests. Opus and 
 
 ### On a large real project
 
+Also on a clone of `django/django` (7,105 files, 35,175 commits, Python), with five rules and a `CLAUDE.md`. Session start takes about 1.1 s the first time and about 0.6 s after; the other hooks take about 60 ms. There were no false warnings.
+
 Tested on a clone of `facebook/react` (7,303 files, 21,842 commits, with its own `CLAUDE.md` files), with seven rules in place:
 - Prompt and tool hooks take 60–75 ms each.
 - Session start takes about 1.4 s the first time and about 0.4 s after that, well inside its 15 s limit.
@@ -132,15 +135,15 @@ Set `NSIT_TRACE=1` to keep the text of every injection in the scratch state; the
 
 ### How well it spots rules it has never seen
 
-The cue detector and the duplicate/contradiction check are word patterns, not a model, so they were measured on phrasings written blind by a separate agent that never saw the code. Last blind set (2026-12-07), scored before any tuning on it:
+The cue detector and the duplicate/contradiction check are word patterns, not a model, so they were measured on phrasings written blind by separate agents that never saw the code. Each set was scored once, before any tuning on it:
 
-| Check | Result |
-| --- | --- |
-| Lasting rules noticed in passing (50, 10 of them in other languages) | 37 / 50 |
-| Task-local messages wrongly flagged (53) | 11 flagged, 4 of them strongly |
-| Rule pairs judged right: duplicate, conflict, refinement, unrelated (40) | 35 / 40 |
+| Check | Set 1 (2026-12-07) | Set 2 (2026-12-08, a third of its rules are plain facts) |
+| --- | --- | --- |
+| Lasting rules noticed in passing | 37 / 50 | 37 / 60 |
+| Task-local messages wrongly flagged | 11 / 53 (4 strongly) | 8 / 60 (3 strongly) |
+| Rule pairs judged right: duplicate, conflict, refinement, unrelated | 35 / 40 | 28 / 40 |
 
-What this means in use: the cue detector only decides when to nudge Claude. A missed cue does not stop Claude from recording a rule on its own, and a wrong flag costs one `nsit skip`. The weak spots are rules stated as plain facts ("all dates are stored as UTC", "we're a pnpm shop") and languages without built-in markers (Turkish, Korean). One contradiction in 40 was merged as a duplicate ("mock the database" vs "hit a real database, never mocks"); the older rule is kept in `archive.md` and can be restored.
+What this means in use: the cue detector only decides when to nudge Claude. A missed cue does not stop Claude from recording a rule on its own, and a wrong flag only adds a short note that Claude can set aside without running anything. The weak spot is rules stated as plain facts with no marker ("the frontend is Next.js app router", "CI runs on Buildkite"). A word pattern cannot tell these from a description of the current state, so Claude has to notice them itself. Common shapes are now caught ("we're a Go shop", "all timestamps are stored as …"), and so are "we / in our project" markers in Russian, Turkish, Korean, Polish, Italian and Portuguese. "Mock the database" vs "hit a real database, never mocks" is now judged a conflict. When a pair is judged wrong, the older rule is kept in `archive.md` and can be restored.
 
 Design and build plan: [docs/DESIGN.md](docs/DESIGN.md). Hook behaviour verified against Claude Code 2.1: [docs/SPIKE.md](docs/SPIKE.md).
 

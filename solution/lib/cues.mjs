@@ -22,7 +22,7 @@ const STRONG = [
   ['use X, not Y', /\b(use|run|prefer|pick|go with|stick (to|with))\s+`?[\w@./:+-]+`?(\s+\w+){0,3}\s*(,|—|–|-|;)?\s*(not|instead of|rather than|over)\s+`?[\w@./:+-]+/i],
   ['X, not Y', /`?[\w@./:+-]{2,}`?\s*,\s*not\s+`?[\w@./:+-]{2,}`?(\s|[.!]|$)/i],
   ['instead of', /\binstead of\b|\brather than\b/i],
-  ['we use', /\bwe (don'?t|do not) (support|use|allow|do)\b|(?<!\b(should|can|could|do|shall|would|will|did|must)\s)\bwe(?:'re| are)? (use|using|pin|write|keep|run|deploy|target|on|follow|wrap|store|manage|do)\b|\bwe'?re on\b|\bour\s+[\w-]+\s+(is|are|uses?|runs?)\b/i],
+  ['we use', /\bwe (don'?t|do not) (support|use|allow|do)\b|(?<!\b(should|can|could|do|shall|would|will|did|must)\s)\bwe(?:'re| are)? (use|using|pin|write|keep|run|deploy|target|on|follow|wrap|store|manage|do|squash|squash-merge|rebase|vendor|ship|release|tag|version|host|build|lint|format|review|name|prefix|log|route|serve)\b|\bwe'?re on\b|\bour\s+[\w-]+\s+(is|are|uses?|runs?)\b/i],
   ['must / required', /\b(must|mustn'?t|must not|shall|are mandatory|is mandatory|is required|are required|requires?|need(s)? to (be|stay|follow)|has to be|have to be)\b/i],
   ['should (generic)', /\b(all|every|each|any|new|our|public|exported)\s+[\w-]+(\s+[\w-]+)?\s+(should|must|need to|needs to|have to|has to|go(es)?|live|use)\b|\b[\w-]+s (should|need to) (follow|stay|be|use|go)\b/i],
   ['no new X', /\bno (new|more|full)\s+`?[\w-]+|\bwithout asking( me)?\b|\bnot? [\w-]+ anymore\b|\bno [\w-]+ (without|unless)\b/i],
@@ -35,14 +35,22 @@ const STRONG = [
   ['for now', /\bfor now\b|\buntil (further notice|i say so)\b|\btemporar(y|ily)\b/i],
   ['actually', /\bactually,?\s+(use|it'?s|we|make|let'?s|port|the)\b|\b(update|correction|change of plan):/i],
   ['no X / stop X', /(^|[.!;]\s+)(no|stop)\s+(more\s+)?[a-z-]+(ing|s)?\b/i],
+  // Plain statements of how the project works.
+  ['we are an X shop', /\bwe'?re an? [\w.+#-]+ (shop|house|team|org|company)\b|\bwe are an? [\w.+#-]+ (shop|house|team|org|company)\b/i],
+  ['all X are done Y', /\b(all|every|each) (of )?(our |the )?[\w-]+( [\w-]+)? (are|is|get|gets|go|goes) (stored|kept|written|named|formatted|wrapped|logged|deployed|versioned|validated|documented|prefixed|tagged|pinned|served|handled|managed|generated|reviewed|squashed|squash-merged|merged|encrypted|cached|hosted|built|signed|routed|sent|passed|returned|declared|defined|placed|put|imported|exported|translated|localized|measured|expressed|rounded)\b/i],
   ['keep consistent', /\bkeep (it|them|new [\w ]+)? ?consistent\b|\bstay consistent\b/i],
   // Other languages (a few strong markers each).
   ['de', /(ab sofort|in diesem (projekt|repo)|ausschließlich|bitte keine|\bimmer\b|niemals|nie wieder|grundsätzlich|in allen|alle neuen|müssen|bei uns)/i],
   ['es', /(a partir de ahora|de ahora en adelante|\bsiempre\b|\bnunca\b|no toquen|no toques|hasta que|en este (repo|proyecto)|todos los|todas las|tienen que|tiene que|hay que|deben)/i],
   ['fr', /(à partir de maintenant|désormais|\btoujours\b|\bjamais\b|pour ce dépôt|dans ce projet|on utilise)/i],
-  ['ru', /(запомни|всегда|никогда|только через|в этом (проекте|репозитории)|мы пишем|мы используем|не выполняем|не используй|с этого момента)/i],
+  ['ru', /(у нас (в |принято|все|всё)|запомни|всегда|никогда|только через|в этом (проекте|репозитории)|мы пишем|мы используем|не выполняем|не используй|с этого момента)/i],
   ['zh', /(我们项目|所有|必须|不要|总是|永远不|以后|一律)/],
   ['ja', /(ルール|必ず|すべて|常に|しないで|禁止|今後)/],
+  ['tr', /(\bbizde\b|projemizde|ekibimizde|her zaman|asla|kullanıyoruz|kullanmıyoruz)/i],
+  ['ko', /(우리 팀은|우리 프로젝트|우리는|항상|절대|하기로 했)/],
+  ['pl', /(\bu nas\b|w naszym (projekcie|repo)|zawsze|nigdy|używamy)/i],
+  ['it', /(nel nostro (progetto|repo)|\bda noi\b|\bsempre\b|\bmai\b|usiamo|non usiamo)/i],
+  ['pt', /(no nosso (projeto|repo)|\busamos\b|\bsempre\b|\bnunca\b|a gente usa)/i],
   ['uz', /(bu loyihada|har doim|hech qachon|ishlatmang|tegmang|\bfaqat\b|kelajakda|bundan buyon|\bdoim\b)/i],
 ];
 
@@ -93,7 +101,7 @@ const SHORT_LIVED = [
 ];
 
 // Cues that by themselves say a lasting rule; the rest need support.
-const LASTING = new Set(['zh', 'ja', 'from now on', 'we agreed', 'the team decided', 'in this repo', 'our convention', 'every time', 'remember', 'this sprint', 'use X, not Y', 'X, not Y', 'we use', 'only way', 'no new X', 'per X', 'X said', 'let us go with', 'keep consistent', 'I prefer', 'leave … alone', 'de', 'es', 'fr', 'ru', 'uz']);
+const LASTING = new Set(['we are an X shop', 'all X are done Y', 'tr', 'ko', 'pl', 'it', 'pt', 'zh', 'ja', 'from now on', 'we agreed', 'the team decided', 'in this repo', 'our convention', 'every time', 'remember', 'this sprint', 'use X, not Y', 'X, not Y', 'we use', 'only way', 'no new X', 'per X', 'X said', 'let us go with', 'keep consistent', 'I prefer', 'leave … alone', 'de', 'es', 'fr', 'ru', 'uz']);
 
 export function detectCues(prompt) {
   const text = String(prompt || '');

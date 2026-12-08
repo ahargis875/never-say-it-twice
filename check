@@ -6,6 +6,7 @@ cd "$ROOT"
 fail=0
 pass() { printf 'PASS  %s\n' "$1"; }
 bad()  { printf 'FAIL  %s\n' "$1"; fail=1; }
+warn() { printf 'WARN  %s\n' "$1"; }
 
 node -e 'process.exit(+process.versions.node.split(".")[0] >= 18 ? 0 : 1)' \
   && pass "node >= 18" || bad "node >= 18 required"
@@ -38,6 +39,31 @@ if ls solution/test/*.test.mjs >/dev/null 2>&1; then
     && pass "unit tests" || bad "unit tests (see /tmp/nsit-check-tests.log)"
 else
   pass "unit tests (none yet)"
+fi
+
+# The starter kit's hand-in checks: plugin validity, README, work log.
+if command -v claude >/dev/null; then
+  claude plugin validate solution >/dev/null 2>&1 && pass "claude plugin validate" || bad "claude plugin validate found errors (run: claude plugin validate solution)"
+else
+  warn "claude not installed: plugin not validated"
+fi
+if [ ! -s README.md ]; then bad "README.md missing or empty"
+elif grep -q '^# Never say it twice' README.md; then bad "README.md is still the challenge brief"
+else pass "README.md ($(wc -l < README.md | tr -d ' ') lines)"; fi
+grep -qF 'Keep a work log in `.worklog/` as you go.' CLAUDE.md 2>/dev/null \
+  && pass "CLAUDE.md keeps the work-log instructions" || warn "CLAUDE.md work-log block changed or missing (put it back as it came in the starter kit)"
+entries=$(find .worklog -maxdepth 1 -type f 2>/dev/null | grep -E '/[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{4}([0-9]{2})?Z-[^/]+\.md$' | sort || true)
+if [ -z "$entries" ]; then warn ".worklog/ has no entries (start claude from the top of this repo)"
+else
+  n=$(printf '%s\n' "$entries" | wc -l | tr -d ' ')
+  loose=0; private=""
+  while IFS= read -r e; do
+    git ls-files --error-unmatch -- "$e" >/dev/null 2>&1 || loose=$((loose + 1))
+    if grep -qE '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' "$e" || grep -qE '(^|[[:space:]"'"'"'`(=])(/Users/|/home/)[^/[:space:]]+' "$e" || grep -qF "$HOME" "$e"; then private="$private $(basename "$e")"; fi
+  done <<< "$entries"
+  pass ".worklog/: $n entries"
+  [ "$loose" -eq 0 ] || warn ".worklog/: $loose of $n entries not committed"
+  [ -z "$private" ] && pass ".worklog/ holds nothing private" || warn ".worklog/ may hold an email or personal path:$private"
 fi
 
 exit $fail

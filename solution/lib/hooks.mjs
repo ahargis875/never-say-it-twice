@@ -37,6 +37,8 @@ async function cli() {
 
 const ctx = (event, text) => ({ hookSpecificOutput: { hookEventName: event, additionalContext: scrub(text) } });
 
+import { countSession, touch, rulesForFile, unusedRules } from './usage.mjs';
+
 const scoped = (rules) => rules.filter((r) => !r.scope?.global);
 
 // Show rules not yet shown in this session; record what was shown.
@@ -46,6 +48,7 @@ function deliver(state, input, event, header, candidates, budget = TURN_BUDGET_T
   const { text, shown } = fit(header, fresh, budget);
   if (!text) return '';
   sess.shown.push(...shown);
+  touch(state, shown);
   recordInjection(sess, event, text);
   return text;
 }
@@ -58,7 +61,12 @@ export async function sessionStart(input, root) {
   const source = input.source || 'startup';
   const sess = sessionOf(state, input.session_id);
   state.pending = null;
+  if (source === 'startup' || source === 'clear') countSession(state);
   const maint = maintenanceText(root, sess, CLI);
+  // Rules that have not applied for a long time: ask once per session.
+  for (const u of (source === 'startup' || source === 'clear' ? unusedRules(activeRules(load(root)), state) : []).slice(0, 3)) {
+    maint.push(`${u.rule.id} ("${u.rule.text}") has not applied in ${u.sessions} sessions over ${u.days} days. Ask the person whether it still matters; if not, \`${CLI} end ${u.rule.id} --reason "no longer applies"\`.`);
+  }
   const rulesNow = maint.length ? activeRules(load(root)) : rules;
   const lines = [
     rulesNow.length
@@ -71,7 +79,7 @@ export async function sessionStart(input, root) {
   const lessons = rulesNow.filter((r) => r.kind === 'lesson' && r.scope?.commands?.length);
   if (lessons.length) {
     const { text: lt, shown } = fit('Command lessons from earlier sessions (nsit) — use these from the first try:', lessons, 160);
-    if (lt) { lines.push(lt); sess.shown = [...new Set([...(source === 'startup' || source === 'clear' ? [] : sess.shown), ...shown])]; }
+    if (lt) { touch(state, shown); lines.push(lt); sess.shown = [...new Set([...(source === 'startup' || source === 'clear' ? [] : sess.shown), ...shown])]; }
   }
   // After compaction or resume, scoped rules shown earlier may have been
   // summarised away: send them again.
@@ -131,6 +139,8 @@ export async function userPromptSubmit(input, root) {
   return text ? ctx('UserPromptSubmit', text) : null;
 }
 
+const cmd0 = (tool, ti) => (tool === 'Bash' ? String(ti.command || '') : '');
+
 export async function preToolUse(input, root) {
   const tool = input.tool_name;
   const toolInput = input.tool_input || {};
@@ -150,6 +160,10 @@ export async function preToolUse(input, root) {
   if (verdict.changed) save(root, ledger);
   if (verdict.deny) return deny(verdict.deny);
   const extra = verdict.context;
+  // A scoped rule whose files are being edited applied, even if Claude Code
+  // loaded it itself from .claude/rules.
+  if (/^(Edit|Write|MultiEdit|NotebookEdit)$/.test(tool)) touch(state, rulesForFile(scoped(active), root, toolInput.file_path || toolInput.notebook_path).map((r) => r.id));
+  if (cmd0(tool, toolInput)) touch(state, scoped(active).filter((r) => ruleMatchesCommand(r, cmd0(tool, toolInput))).map((r) => r.id));
   // 2. Command lessons: deny once per session (always, once broken twice).
   const cmd = tool === 'Bash' ? String(toolInput.command || '') : '';
   const candidates = cmd ? scoped(active).filter((r) => ruleMatchesCommand(r, cmd)) : [];

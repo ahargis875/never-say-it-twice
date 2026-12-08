@@ -1,3 +1,4 @@
+import { unusedRules, UNUSED_SESSIONS, UNUSED_DAYS } from './usage.mjs';
 // nsit CLI. Claude runs it through Bash (path given in session context);
 // hooks.json runs `nsit hook <Event>`.
 
@@ -7,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { projectRoot } from './paths.mjs';
 import { buildRule, load, save, endRule, activeRules, findRule, describeScope, describeUntil, displayTime, saidByLine, serialize } from './store.mjs';
 import { writeViews } from './render.mjs';
-import { updateState } from './state.mjs';
+import { updateState, readState } from './state.mjs';
 import { runHook } from './hooks.mjs';
 import { recordRule } from './record.mjs';
 import { ruleAnchors, withFingerprints } from './stale.mjs';
@@ -258,6 +259,14 @@ function cmdRestore(root, args, io) {
   return 0;
 }
 
+function cmdUnused(root, args, io) {
+  const list = unusedRules(activeRules(load(root)), readState(root), io.now());
+  if (!list.length) { io.out(`No rule has gone ${UNUSED_SESSIONS} sessions and ${UNUSED_DAYS} days without applying (scoped rules only; nsit needs ${UNUSED_DAYS} days of history first).`); return 0; }
+  for (const u of list) io.out(`${u.rule.id}  not applied in ${u.sessions} sessions over ${u.days} days: ${u.rule.text}`);
+  io.out(`Retire one that no longer matters: nsit end <id> --reason "no longer applies"`);
+  return 0;
+}
+
 function cmdWhy(root, args, io) {
   const q = args._.slice(1).join(' ');
   const ledger = load(root);
@@ -314,6 +323,7 @@ const HELP = `nsit — never say it twice
   nsit adopt <file>:<line> [--paths "a/**"] [--why "..."]   move a CLAUDE.md line into the ledger, optionally scoped
   nsit restore <id>   bring back an ended or replaced rule
   nsit why <id|words> the full story of one rule: why, who, when, history, what it replaced
+  nsit unused         scoped rules that have not applied for ${UNUSED_SESSIONS} sessions and ${UNUSED_DAYS} days: candidates to retire
   nsit report [--out file.html]   one self-contained HTML page of all rules, lessons, endings, breaks and tokens
 `;
 
@@ -339,6 +349,7 @@ export async function main(argv, io = defaultIo()) {
     case 'adopt': return cmdAdopt(root, args, io);
     case 'restore': return cmdRestore(root, args, io);
     case 'why': return cmdWhy(root, args, io);
+    case 'unused': return cmdUnused(root, args, io);
     case 'report': return cmdReport(root, args, io);
     case undefined: case 'help': case '--help': io.out(HELP); return 0;
     default: io.err(`nsit: unknown command ${cmd}\n\n${HELP}`); return 1;

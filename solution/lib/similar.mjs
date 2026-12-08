@@ -54,6 +54,7 @@ const CANON = new Map(Object.entries({
   merge: ['merges', 'merging', 'merged'],
   pagination: ['paginate', 'paging', 'page'],
   'force-push': ['force', 'force-push', '--force', '-f', 'force-pushing'],
+  mock: ['mocks', 'mocked', 'mocking', 'fake', 'fakes', 'stub', 'stubs', 'stubbed'],
 }).flatMap(([k, ws]) => [[k, k], ...ws.map((w) => [w, k])]));
 const canon = (w) => CANON.get(w) || w;
 
@@ -66,6 +67,7 @@ const GROUPS = [
   ['rest', 'graphql', 'grpc'], ['decimal', 'float'],
   ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'],
   ['dev', 'staging', 'prod', 'production', 'sandbox'], ['orm', 'raw'],
+  ['mock', 'real'],
 ];
 const GROUP_OF = new Map(GROUPS.flatMap((g, i) => g.map((w) => [w, i])));
 

@@ -43,6 +43,9 @@ function parseArgs(argv) {
 
 // ---- One scenario run -------------------------------------------------
 
+class LimitError extends Error {}
+let limitHit = false;
+
 export class Run {
   constructor({ scenario, variant, vi, ri, opts, outDir }) {
     Object.assign(this, { scenario, v: variant, vi, ri, opts, outDir });
@@ -113,6 +116,8 @@ export class Run {
     }
     for (const t of tools) Object.assign(t, results.get(t.id) || {});
     const final = events.find((e) => e.type === 'result');
+    // Claude Code's own usage limit is not a plugin result: stop the run.
+    if (final && /hit your .*limit|usage limit|rate limit/i.test(String(final.result || ''))) throw new LimitError(String(final.result));
     const s = { n, prompt, id: final?.session_id || events.find((e) => e.session_id)?.session_id, text: final?.result || '', tools, ok: !!final && !final.is_error };
     this.sessions.push(s);
     fs.mkdirSync(this.outDir, { recursive: true });
@@ -156,7 +161,16 @@ async function main() {
     const outDir = path.join(outRoot, `${sc.name}-v${vi}-r${ri}`);
     const run = new Run({ scenario: sc, variant: sc.variants[vi], vi, ri, opts, outDir });
     const t0 = Date.now();
-    try { await sc.run(run, run.v); } catch (e) { run.check(false, `crashed: ${e.stack || e}`); }
+    if (limitHit) return { name: sc.name, vi, ri, ok: false, limit: true, label: run.v.label };
+    try { await sc.run(run, run.v); } catch (e) {
+      if (e instanceof LimitError) {
+        limitHit = true;
+        console.log(`LIMIT ${sc.name} v${vi} (${run.v.label}) run ${ri + 1}: ${e.message.slice(0, 80)}`);
+        if (!opts.keep) fs.rmSync(run.repo, { recursive: true, force: true });
+        return { name: sc.name, vi, ri, ok: false, limit: true, label: run.v.label };
+      }
+      run.check(false, `crashed: ${e.stack || e}`);
+    }
     const ok = run.checks.length > 0 && run.checks.every((c) => c.ok);
     const secs = Math.round((Date.now() - t0) / 1000);
     console.log(`${ok ? 'PASS' : 'FAIL'}  ${sc.name} v${vi} (${run.v.label}) run ${ri + 1}  ${secs}s${ok ? '' : `\n${run.checks.filter((c) => !c.ok).map((c) => `      x ${c.msg}`).join('\n')}`}`);
@@ -173,11 +187,13 @@ async function main() {
   console.log('\nSummary');
   let pass = 0;
   for (const [k, rs] of by) {
-    const p = rs.filter((r) => r.ok).length;
+    const ran = rs.filter((r) => !r.limit);
+    const p = ran.filter((r) => r.ok).length;
     pass += p;
-    console.log(`  ${k.padEnd(12)} ${p}/${rs.length}  ${rs.map((r) => (r.ok ? '✓' : '✗')).join('')}`);
+    console.log(`  ${k.padEnd(12)} ${p}/${ran.length}  ${rs.map((r) => (r.limit ? '·' : r.ok ? '✓' : '✗')).join('')}`);
   }
-  console.log(`  total        ${pass}/${results.length}`);
+  const skipped = results.filter((r) => r.limit).length;
+  console.log(`  total        ${pass}/${results.length - skipped}${skipped ? `  (${skipped} not run: Claude Code usage limit)` : ''}`);
   fs.writeFileSync(path.join(outRoot, 'summary.json'), JSON.stringify(results, null, 2));
   process.exitCode = pass === results.length ? 0 : 1;
 }
