@@ -107,13 +107,13 @@ node test/run-scenario.mjs --runs 3       # scripted multi-session runs with cla
 
 `test/run-scenario.mjs` runs 9 scenarios, one per job plus secrets and a long project (resume, `/compact`, a subagent and a rule said during a question that only the Stop backstop catches), each with 1–3 variants. The variants change the people, the package managers, the language (Node, Python, monorepo) and the wording. Each run is set up the way the judges run the plugin, in a throwaway git repo. The runner checks the ledger, `CLAUDE.md`, the files and the commands Claude actually ran.
 
-Last full sweep (2026-12-07), one run of every variant per model:
+Full sweeps on the latest code, one run of every variant per model (2026-12-08):
 
 | Model | Passed | Notes |
 | --- | --- | --- |
-| Sonnet | 23 / 23 | |
-| Opus | 23 / 23 | |
-| Haiku | 19 / 23 | Haiku's own choices: it set an "ask" end condition instead of "when the branch is merged", edited during a freeze it had been told about, wrote one api handler without the scoped rule, and left an old value in its reworded rule. The hooks fired in every run |
+| Sonnet | 23 / 23 | (2026-12-07; 3× replay on 2026-12-08 below) |
+| Opus | 22 / 23 | The miss was a plugin bug, now fixed. "Answer in one line, do not run anything" was flagged as a possible rule, and the note asked Claude to run `nsit skip`, so it answered about the plugin instead of the question. Such messages are no longer flagged, and the note and backstop now say a one-off instruction needs no command. That scenario then passed 3 / 3 |
+| Haiku | 21 / 23 | Haiku's own choices: it set an "ask" end condition instead of "when the branch is merged", and wrote one api handler without the scoped rule. The hooks fired in every run |
 
 Sonnet, every variant 3 times, as the judges replay each moment (2026-12-08): **68 / 69**. The one failure was a test that was too strict. In that run, the replaced Node 20 rule was archived correctly, but the new rule's reason said "upgraded from Node 20 to Node 22", and the check rejected any mention of 20. The check now rejects only a line that states the old value alone, and supersede then passed 9 / 9.
 

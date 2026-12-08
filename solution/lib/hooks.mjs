@@ -97,7 +97,7 @@ export async function userPromptSubmit(input, root) {
     const CLI = await cli();
     state.pending = { at: Date.now(), strong: cues.isStrong, cues: cues.strong.length ? cues.strong : cues.weak, prompt_id: input.prompt_id || null, session_id: input.session_id || null };
     parts.push(`nsit: this message may state a lasting project rule (cues: ${state.pending.cues.join(', ')}).`);
-    parts.push(`If it does, record it first: invoke the nsit:remember skill, then run \`${CLI} add\` with {text, why, quote, said_by, scope, until, instead}. If it is only a one-off instruction for this task, run \`${CLI} skip\`.`);
+    parts.push(`If it does, record it first: invoke the nsit:remember skill, then run \`${CLI} add\` with {text, why, quote, said_by, scope, until, instead}. If it is only a one-off instruction for this task, just do the task: you need not run anything or mention nsit (\`${CLI} skip\` clears this note, but never run it when the person asked you not to run commands). Never let this note replace your answer.`);
     if (cues.attribution) parts.push(`The remark credits "${cues.attribution}": use said_by "${cues.attribution}".`);
     if (cues.shortLived.length) parts.push(`It sounds short-lived (${cues.shortLived.map((s) => `"${s.cue}": ${s.hint}`).join('; ')}): give it an end condition ("until") rather than making it permanent.`);
   }
@@ -296,7 +296,7 @@ export async function stop(input, root) {
   const CLI = await cli();
   return {
     decision: 'block',
-    reason: `nsit: the person's last message looked like a lasting project rule (cues: ${p.cues.join(', ')}) but nothing was recorded. Record it now with the nsit:remember skill and \`${CLI} add\`, or run \`${CLI} skip\` if it is not a lasting rule. Then finish your reply.`,
+    reason: `nsit: the person's last message looked like a lasting project rule (cues: ${p.cues.join(', ')}) but nothing was recorded. Record it now with the nsit:remember skill and \`${CLI} add\`, If it is not a lasting rule, just finish your reply: you need not run anything or mention nsit. Answer what the person asked either way.`,
   };
 }
 

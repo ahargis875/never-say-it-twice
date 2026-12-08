@@ -70,7 +70,7 @@ const LOCAL = [
   /^\s*(only|just) (change|rename|edit|touch|update|fix|modify|run|do|look at)\b|\bjust the\b|\bnot the whole\b/i,
   /\balways (fun|nice|great|annoying|weird|funny|a pain|lovely)\b/i,
   // "Run the tests. Do not change any files." limits this request only.
-  /\b(don'?t|do not) (change|modify|edit|touch|write) (any ?thing|any files?|any code|the code)\s*(yet|now)?\s*([.!]|$)/i,
+  /\b(don'?t|do not) (change|modify|edit|touch|write|run|execute|install|commit|push|delete) (any ?thing|any files?|any code|the code|any commands?|it)\s*(yet|now)?\s*([.!]|$)/i,
 ];
 
 const ATTRIBUTION = [
@@ -114,7 +114,9 @@ export function detectCues(prompt) {
   const explicit = strong.some((c) => ['from now on', 'remember', 'we agreed', 'the team decided', 'our convention'].includes(c));
   const score = lasting * 2 + (strong.length - lasting) + weak.length * 0.5 - (explicit ? 0 : local * 2.5);
   // A question that only asks about something is not a decision.
-  const isQuestionOnly = /\?\s*$/.test(text.trim()) && lasting === 0;
+  // A question with a note on how to answer ("What runs the tests? Answer in
+  // one line") is still a question.
+  const isQuestionOnly = lasting === 0 && (/\?\s*$/.test(text.trim()) || (/^\s*(what|which|how|where|why|when|who|can|could|is|are|does|do|should)\b[^?]{0,200}\?/i.test(text) && !explicit));
   const isDecision = !isQuestionOnly && score >= 1 && (strong.length > 0 || weak.length >= 2);
   return {
     strong,
