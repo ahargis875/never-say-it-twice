@@ -118,6 +118,14 @@ Full sweeps on the latest code, one run of every variant per model (2026-12-08):
 
 Sonnet, every variant 3 times, as the judges replay each moment (2026-12-08): **68 / 69**. The one failure was a test that was too strict. In that run, the replaced Node 20 rule was archived correctly, but the new rule's reason said "upgraded from Node 20 to Node 22", and the check rejected any mention of 20. The check now rejects only a line that states the old value alone, and supersede then passed 9 / 9.
 
+3× replay on the final code (2026-12-08/09):
+
+| Model | Passed | Notes |
+| --- | --- | --- |
+| Sonnet | 69 / 69 | The usage limit stopped the long scenario midway, so it was re-run on its own: 3 / 3 |
+| Opus | 66 / 69 | Two misses were long-project runs whose sessions stalled for 38–58 minutes. In the third, Opus read the test script first and ran the working command straight away, so nothing failed and there was no lesson to learn. That was a strict check, not a hook fault |
+| Haiku | not counted | The API was retrying ("error": "unknown") and sessions timed out after 17–80 minutes with no result. The 29 / 69 from that run measures the outage, not the plugin. The earlier single sweep above is the Haiku result |
+
 The sweep found two plugin bugs, both fixed and covered by unit tests. Opus and Haiku chain the failing and the working command in one Bash call, so no lesson was learned. And a rule naming `console.log` was flagged as stale because the name looks like a file.
 
 ### On a large real project
