@@ -25,7 +25,7 @@ Do not record one-off task instructions ("don't change the README in this commit
 | `instead` | The allowed alternative, as an exact command or action ("`pnpm add <pkg>`"). Write it whenever the rule forbids something. |
 | `kind` | `rule` (default), `constraint` (temporary freeze or limit), or `lesson` (learned from a failure). |
 | `supersedes` | Optional: id(s) of rules the person said this one replaces. |
-| `enforce` | For rules about actions: `{"commands": ["regex"]}` or `{"paths": ["glob"]}` matching what must not happen. |
+| `enforce` | For rules about actions: `{"commands": ["regex"]}` for commands that must not run, or `{"paths": ["glob"]}` only for files that must not be edited at all. Leave `paths` out for rules about how to write code there. |
 
 End conditions (`until`, one object or a list meaning any-of):
 `{"type":"date","date":"YYYY-MM-DD"}` · `{"type":"branch-merged","branch":"redesign","into":"main"}` · `{"type":"tag-exists","tag":"v2.0.0"}` · `{"type":"version-gte","version":"2.0.0","file":"package.json"}` · `{"type":"file-exists","path":"..."}` · `{"type":"file-missing","path":"..."}` · `{"type":"commit-matches","pattern":"regex"}` · `{"type":"ask","text":"until the release ships"}` when nothing checkable fits.
@@ -40,7 +40,7 @@ node "<plugin>/bin/nsit" add <<'JSON'
 JSON
 ```
 
-If it answers `not saved`, fix the listed fields and run it again. If it answers `Already recorded`, that is fine. If it answers `replaces …`, the new rule took the place of an older rule or a `CLAUDE.md` line that said otherwise: tell the person in one line what was replaced (who said it, when). If it answers `similar: …`, ask the person whether the new rule replaces the old one; the output gives the command for each answer. If the person explicitly says the new rule replaces a specific rule, add `"supersedes": "<id>"`. Then tell the person in one line what you recorded (id, rule, scope, end condition) and continue the task, following the new rule.
+If it answers `not saved`, fix the listed fields and run it again. If it answers `Already recorded`, that is fine. If it answers `replaces …`, the new rule took the place of an older rule or a `CLAUDE.md` line that said otherwise: tell the person in one line what was replaced (who said it, when). If it answers `similar: …`, ask the person whether the new rule replaces the old one; the output gives the command for each answer. If the person explicitly says the new rule replaces a specific rule, add `"supersedes": "<id>"`. If it answers `a folder named "…" exists` and the rule is about that code (a feature or area of the app, not a git command), run the `nsit update … --paths` command it gives. If it answers `end condition: a branch … exists` and that is not what the person meant, end the rule and record it again. Then tell the person in one line what you recorded (id, rule, scope, end condition) and continue the task, following the new rule.
 
 ## Examples
 

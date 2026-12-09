@@ -150,7 +150,7 @@ async function main() {
   for (const f of files) scenarios.push((await import(pathToFileURL(path.join(dir, f)))).default);
   const picked = opts.names.length ? scenarios.filter((s) => opts.names.includes(s.name)) : scenarios;
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const outRoot = path.join(os.tmpdir(), 'nsit-results', stamp);
+  const outRoot = path.join(os.tmpdir(), 'nsit-results', `${stamp}-${opts.model}-${process.pid}`);
   const jobs = [];
   for (const sc of picked) {
     const vis = opts.variants || sc.variants.map((_, i) => i);
@@ -194,6 +194,7 @@ async function main() {
   }
   const skipped = results.filter((r) => r.limit).length;
   console.log(`  total        ${pass}/${results.length - skipped}${skipped ? `  (${skipped} not run: Claude Code usage limit)` : ''}`);
+  fs.mkdirSync(outRoot, { recursive: true });
   fs.writeFileSync(path.join(outRoot, 'summary.json'), JSON.stringify(results, null, 2));
   process.exitCode = pass === results.length ? 0 : 1;
 }

@@ -18,6 +18,7 @@ import { humanLines, removeLines } from './similar.mjs';
 import { blame } from './record.mjs';
 import { pickRule, whyText, reportHtml } from './report.mjs';
 import os from 'node:os';
+import { branchUntil, folderHints } from './hints.mjs';
 
 export const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'nsit');
 export const CLI = `node "${BIN}"`;
@@ -64,6 +65,13 @@ function cmdAdd(root, args, io) {
     io.err(`nsit add: input is not valid JSON (${e.message}). Pass one JSON object on stdin or with --json.`);
     return 1;
   }
+  let autoUntil = null;
+  let droppedEnforce = null;
+  if (input && typeof input === 'object' && !Array.isArray(input)) {
+    try { autoUntil = branchUntil(root, input); } catch { autoUntil = null; }
+    if (autoUntil) input.until = autoUntil;
+    droppedEnforce = dropEditBlock(input);
+  }
   const res = recordRule(root, input, { now: io.now() });
   if (res.status === 'invalid') {
     io.err(`nsit add: not saved. Missing or invalid:\n${res.errors.map((e) => `  - ${e}`).join('\n')}`);
@@ -91,9 +99,29 @@ function cmdAdd(root, args, io) {
       ? `  similar: ${s.rule.id} "${s.rule.text}" (${s.why}). If the new rule replaces it: \`nsit merge ${rule.id} ${s.rule.id}\`; if both hold, leave them.`
       : `  similar: ${s.line.file}:${s.line.line} "${s.line.text}" (${s.why}). If the new rule replaces it: \`nsit drop-line ${s.line.file}:${s.line.line}\`.`)),
     ...(res.superseded.length || res.replacedLines.some((l) => l.relation === 'conflict') ? ['  Tell the person in one line what was replaced and why; `nsit restore <id>` undoes it.'] : []),
+    ...(droppedEnforce ? [`  enforce.paths left out: it treats every edit under ${droppedEnforce.join(', ')} as breaking the rule, which fits only "don't edit X" rules. The rule is still delivered whenever those files are worked on.`] : []),
+    ...(autoUntil ? [`  end condition: a branch \`${autoUntil.branch}\` exists, so this ends when it is merged into ${autoUntil.into}. If that is not what was meant: \`nsit end ${rule.id}\` and record it again.`] : []),
+    ...safeHints(root, rule).map((h) => `  a folder named "${h.word}" exists: ${h.dirs.map((d) => `${d}/`).join(', ')}. If the rule is about that code (not a git command), scope it: \`nsit update ${rule.id} --paths "${h.dirs.map((d) => `${d}/**`).join(',')}"\`.`),
     ...(res.views.overBudget ? ['  warning: more than 25 global rules; the oldest low-weight ones are left out of CLAUDE.md. Run `nsit tidy`.'] : []),
   ].join('\n'));
   return 0;
+}
+
+// enforce.paths blocks every edit to those paths. It fits a "don't edit X"
+// rule, not a rule about how to write code there ("log through logger").
+const EDIT_BAN = /\b(don'?t|do not|never|no)\s+(ever\s+)?(edit|edits|touch|change|changes|modify|write|writes|commit)\b|\bleave\b.{1,60}\balone\b|\b(frozen|freeze|read-only|off-limits|hands off)\b/i;
+function dropEditBlock(input) {
+  const paths = input.enforce?.paths;
+  if (!Array.isArray(paths) || !paths.length) return null;
+  if (input.kind === 'constraint' || EDIT_BAN.test(`${input.text || ''} ${input.quote || ''}`)) return null;
+  const rest = { ...input.enforce };
+  delete rest.paths;
+  if (rest.commands?.length) input.enforce = rest; else delete input.enforce;
+  return paths;
+}
+
+function safeHints(root, rule) {
+  try { return folderHints(root, rule); } catch { return []; }
 }
 
 function cmdList(root, args, io) {
@@ -156,7 +184,16 @@ function cmdUpdate(root, args, io) {
     notes.push(`replaced "${from}" with "${to}"`);
   }
   for (const f of ['text', 'why', 'instead']) if (typeof args[f] === 'string') { r[f] = args[f]; notes.push(`${f} set`); }
-  if (!notes.length) { io.err('nsit update: give --replace old=new, --text, --why or --instead'); return 1; }
+  if (typeof args.paths === 'string' && args.paths.trim()) {
+    const add = args.paths.split(',').map((p) => p.trim()).filter(Boolean);
+    const scope = { ...(r.scope || {}) };
+    delete scope.global;
+    scope.paths = [...new Set([...(scope.paths || []), ...add])];
+    r.scope = scope;
+    if (r.kind === 'constraint' || r.enforce) r.enforce = { ...(r.enforce || {}), paths: [...new Set([...(r.enforce?.paths || []), ...add])] };
+    notes.push(`paths added: ${add.join(', ')}`);
+  }
+  if (!notes.length) { io.err('nsit update: give --replace old=new, --text, --why, --instead or --paths'); return 1; }
   r.anchors = withFingerprints(root, ruleAnchors(r));
   delete r.stale;
   const at = io.now().toISOString().replace(/\.\d{3}Z$/, 'Z');
@@ -314,7 +351,7 @@ const HELP = `nsit — never say it twice
   nsit skip           the last flagged message was not a lasting rule
   nsit render         regenerate CLAUDE.md block and .claude/rules files
   nsit check          end rules whose condition is met, follow renames, flag stale rules and CLAUDE.md lines
-  nsit update <id> --replace old=new | --text "..." | --why "..." | --instead "..."
+  nsit update <id> --replace old=new | --text "..." | --why "..." | --instead "..." | --paths "a/**,b/**"
   nsit confirm <id>   the rule still applies after its code changed
   nsit allow <id> --once   (for the person) let the next blocked attempt through once
   nsit tidy           propose merges, contradictions to settle, misplaced CLAUDE.md lines, budget fixes

@@ -16,7 +16,7 @@ A Claude Code plugin that keeps one small, readable ledger of project rules. For
 
 | Job | How | Where it writes | How to see it |
 | --- | --- | --- | --- |
-| **Remember** a decision said in passing, with why, who and when | A cue detector on each prompt tells Claude to record it with the `remember` skill. A Stop backstop makes Claude record it, or say it isn't a rule, before finishing | `.claude/nsit/rules.md` | `/nsit:rules`, `nsit show <id>` |
+| **Remember** a decision said in passing, with why, who and when | A cue detector on each prompt tells Claude to record it with the `remember` skill. A Stop backstop makes Claude record it, or say it isn't a rule, before finishing. When a rule is recorded, `nsit add` checks it against the repo. "Till redesign lands" with a `redesign` branch becomes "ends when `redesign` is merged". A rule that names a folder but has no paths gets a one-line hint to scope it (`nsit update <id> --paths …`). A path matcher on a rule that isn't "don't edit X" is left out, so correct code there isn't counted as a break | `.claude/nsit/rules.md` | `/nsit:rules`, `nsit show <id>` |
 | **End** rules when their condition is met, and follow **moved code** | End conditions are checked at session start and after git commands: date, branch merged, tag, version, file exists or missing, commit message, or "ask". Paths, scripts and identifiers in rules and in human-written `CLAUDE.md` lines are fingerprinted. Renames are followed, and changed code is flagged. A name that did not exist when the rule was recorded (an API like `console.log`, an import path, a folder still to be made) is never reported as gone | `archive.md`, `CLAUDE.md` lines fixed in place | "Since last time" notes at session start; `nsit check` |
 | **Apply a rule only where it belongs** | Each rule has a scope: global, paths, tasks or commands. Global rules go into `CLAUDE.md`; path rules become `.claude/rules/nsit-<id>.md` files that load only for matching files; task and command rules are injected by hooks. Each rule is delivered once per session, within a 400-token budget per turn, again after compaction, and to subagents | `CLAUDE.md` block, `.claude/rules/` | `nsit list` |
 | **Learn from what went wrong** | A failed command followed by one that works becomes a lesson. Piped commands that hide a failure are caught too, and so are several commands chained in one call (`npm test; echo "exit: $?"; npm run test:unit`): each one's outcome is read from the exit echoes or separators in the output. Transient failures (timeouts, network errors, a locked git index, rate limits, login problems) never become lessons, and a lesson that contradicts a person's rule is refused. Next session the lesson is shown first, and the known-bad command is stopped once with the working alternative | `rules.md` (`kind: lesson`) | `nsit list` |
@@ -102,13 +102,21 @@ Slash commands: `/nsit:rules`, `/nsit:forget`. Skills: `nsit:remember`, `nsit:ti
 ## Testing
 
 ```sh
-./check                                   # manifests, owner, secret scan, 144 unit tests, plugin validation, README and work log (no model calls)
+./check                                   # manifests, owner, secret scan, 151 unit tests, plugin validation, README and work log (no model calls)
 node test/run-scenario.mjs --runs 3       # scripted multi-session runs with claude -p (calls the model)
 ```
 
 `test/run-scenario.mjs` runs 9 scenarios, one per job plus secrets and a long project (resume, `/compact`, a subagent and a rule said during a question that only the Stop backstop catches), each with 1–3 variants. The variants change the people, the package managers, the language (Node, Python, monorepo) and the wording. Each run is set up the way the judges run the plugin, in a throwaway git repo. The runner checks the ledger, `CLAUDE.md`, the files and the commands Claude actually ran.
 
-Full sweeps on the latest code, one run of every variant per model (2026-12-08):
+Final code, every variant once per model, long project included (2026-12-09):
+
+| Model | Passed | Notes |
+| --- | --- | --- |
+| Sonnet | 23 / 23 | |
+| Haiku | 23 / 23 | Was 19 / 22 before `nsit add` started checking rules against the repo. Haiku had read "checkout is frozen" as `git checkout`, set "ask" instead of "when `redesign` is merged", and set a path matcher on a logging rule that then flagged a correct new file. A second Haiku round of the scenarios without the long one: 39 / 44, which was before the folder hint covered global rules. The misses were the same three choices, plus a first rule it did not record |
+| Opus | 21 / 23 | Both misses were in lessons. Once, Opus read the test script and never ran the failing command, so there was nothing to learn. Once it learned "`make test` fails, use `node --test test/`" and used that the next session, but the check expected `make check`. In the round just before, Opus passed 22 / 22 |
+
+Earlier sweeps, one run of every variant per model (2026-12-08):
 
 | Model | Passed | Notes |
 | --- | --- | --- |
