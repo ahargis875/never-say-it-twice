@@ -102,7 +102,7 @@ Slash commands: `/nsit:rules`, `/nsit:forget`. Skills: `nsit:remember`, `nsit:ti
 ## Testing
 
 ```sh
-./check                                   # manifests, owner, secret scan, 142 unit tests, plugin validation, README and work log (no model calls)
+./check                                   # manifests, owner, secret scan, 144 unit tests, plugin validation, README and work log (no model calls)
 node test/run-scenario.mjs --runs 3       # scripted multi-session runs with claude -p (calls the model)
 ```
 
@@ -151,7 +151,7 @@ The cue detector and the duplicate/contradiction check are word patterns, not a 
 | Task-local messages wrongly flagged | 11 / 53 (4 strongly) | 8 / 60 (3 strongly) |
 | Rule pairs judged right: duplicate, conflict, refinement, unrelated | 35 / 40 | 28 / 40 |
 
-What this means in use: the cue detector only decides when to nudge Claude. A missed cue does not stop Claude from recording a rule on its own, and a wrong flag only adds a short note that Claude can set aside without running anything. The weak spot is rules stated as plain facts with no marker ("the frontend is Next.js app router", "CI runs on Buildkite"). A word pattern cannot tell these from a description of the current state, so Claude has to notice them itself. Common shapes are now caught ("we're a Go shop", "all timestamps are stored as …"), and so are "we / in our project" markers in Russian, Turkish, Korean, Polish, Italian and Portuguese. "Mock the database" vs "hit a real database, never mocks" is now judged a conflict. When a pair is judged wrong, the older rule is kept in `archive.md` and can be restored.
+What this means in use: the cue detector only decides when to nudge Claude. A missed cue does not stop Claude from recording a rule on its own, and a wrong flag only adds a short note that Claude can set aside without running anything. The weak spot is rules stated as plain facts with no marker ("the frontend is Next.js app router", "CI runs on Buildkite"). A word pattern cannot tell these from a description of the current state, so Claude has to notice them itself. Common shapes are now caught: "we're a Go shop", "all timestamps are stored as …", "X is the source of truth", "X lives in `dir/`", "X goes through Y", "nobody is allowed to …", "follows the pattern …", "is frozen", "we avoid …". These were added after looking at Set 2's misses, so Set 2 is no longer blind for them. On the same sets, rules noticed went to 44 / 50 and 56 / 60 with the false flags unchanged (11 / 53, 8 / 60). The table keeps the blind first scores. "We / in our project" markers are also caught in Russian, Turkish, Korean, Polish, Italian and Portuguese. "Mock the database" vs "hit a real database, never mocks" is now judged a conflict. When a pair is judged wrong, the older rule is kept in `archive.md` and can be restored.
 
 Design and build plan: [docs/DESIGN.md](docs/DESIGN.md). Hook behaviour verified against Claude Code 2.1: [docs/SPIKE.md](docs/SPIKE.md).
 

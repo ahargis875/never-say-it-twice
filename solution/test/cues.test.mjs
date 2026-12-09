@@ -45,3 +45,27 @@ test('marks short-lived remarks', () => {
 test('a plain question is not a decision', () => {
   assert.ok(!detectCues('should we use pnpm?').isDecision);
 });
+
+test('plain statements of how the project works are candidates', () => {
+  for (const s of [
+    'the OpenAPI spec is the source of truth for the client types',
+    'nobody is allowed to merge on Fridays',
+    'log lines follow the pattern service.action.result',
+    'shared fixtures live in tests/fixtures',
+    'every outbound email goes through the mailer queue',
+    'the old billing service is frozen, bug fixes only',
+    'protobuf stubs are generated with buf from the proto/ folder',
+    'we avoid global state in request handlers',
+    'the tech lead mentioned we standardize on vitest',
+    'please never introduce lodash again, we dropped it',
+    'for this ticket and everything after it, dates are ISO strings',
+  ]) assert.ok(detectCues(s).isDecision, s);
+});
+
+test('plain-fact cues do not catch task-local remarks', () => {
+  for (const s of [
+    'the bug is in the parser, can you look at it?',
+    'just explain what this file does',
+    'run the tests. Do not change any files.',
+  ]) assert.ok(!detectCues(s).isDecision, s);
+});
